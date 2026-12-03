@@ -1,0 +1,164 @@
+# Design
+
+Why the shared workflows look the way they do, and what was considered and set aside.
+How to use them is in [docs/](../docs/README.md).
+
+## Three workflows, jobs switched by inputs
+
+There is one `test.yml`, one `release.yml` and one `bench.yml`, and every job in them is
+off until the input of the same name is `true`. Each job does one thing for one kind of
+project (`test-rust`, `build-python`, `publish-docker`), and its inputs say where the
+sources are and what differs between projects.
+
+*Set aside:*
+
+- **One workflow per language** (`rust-test.yml`, `python-test.yml`): a project with
+  several languages would call several workflows per stage, and the order inside a
+  release (version before build before publish) could not be expressed across them.
+- **Hooks**: a fixed set of jobs that each run a script of the repository when it exists
+  (`.github/scripts/test.sh`). The job would then not say what it does, and the scripts
+  would grow into per-repository copies of the same steps, which is what this repository
+  removes. Scripts remain only where a project needs something no other has
+  (`bench-script`, and whole workflows of its own such as soyokaze's `conformance.yml`).
+
+Several projects in one repository (fwid's Python package and its Lython port) call
+`test.yml` once each, rather than `test.yml` taking a list of projects, so each call keeps
+the simple inputs.
+
+## Callers use @main
+
+Every repository calls `@main`, so a fix here reaches all of them at once; that is what
+was asked for. The actions in `actions/` are also referenced at `@main` from the
+workflows, so a workflow and its actions always come from the same branch. A change that
+breaks callers breaks all of them at once, so change inputs compatibly: add inputs with
+defaults that keep the current behaviour, and do not rename or remove one without
+changing every caller in the same step.
+
+## Plan job
+
+Each workflow starts with a `Plan` job (the action `actions/plan`) that turns the inputs
+into matrices with jq: the platforms ([docs/platforms.md](../docs/platforms.md)), the
+Python × OpenSSL × platform product, the Node.js versions, the Docker images. Inputs are
+lists separated by spaces, which read better in a caller than JSON; the plan rejects an
+unknown or repeated platform name instead of letting a job fail later for an obscure
+reason. The table of platforms lives only there.
+
+The plan also reads the release of the run (the tag, its version, and whether this run
+should do nothing; next section).
+
+## Two triggers for one release
+
+A release runs for a pushed `vX.Y.Z` tag and for a published GitHub release, because
+both ways of releasing are used. Publishing a release in the web interface with a new tag
+creates the tag, so GitHub sends a `release` event and a `push` event. The plan of the
+push run asks whether the tag already has a published release; if so, it does nothing,
+and the release run does the work. A release created by a workflow with the run's token
+sends no event (GitHub does not start workflows from such events), so the release
+`package` creates for a pushed tag does not start a second run.
+
+Everything a release does is also safe to repeat, for a release published later from a
+tag that was already released: `version` changes nothing when the version is already
+written, `package` replaces its files, `publish-rust` treats "already exists" as done,
+and `publish-python` skips files PyPI has (`uv publish --check-url`). A published
+prerelease is skipped, as before.
+
+The `version` job moves the tag, and actions/checkout (v7) fails when the tag it is to
+check out no longer points at the commit of the event. Every checkout of the tag
+therefore names it (`ref: refs/tags/...`), which checkout does not compare with the
+event's commit: a re-run, or the second run of a release whose tag an earlier run has
+moved, gets the version commit, finds the version already written and goes on from
+there. *Set aside:* checking out the event's commit (`github.sha`): `version` would then
+commit on top of the old commit, which no longer fast-forwards the default branch.
+
+The registries are published to before the GitHub release is made (`package` needs
+`publish-rust` and `publish-python`). A token that is missing or wrong then stops the
+release before anything is attached on GitHub, instead of leaving a GitHub release whose
+packages never reached the registry.
+
+## version
+
+The version comes from the tag only, and is written by the workflow, so the number in a
+repository is whatever the last release said. Writing it is a fixed set of file kinds
+(`pyproject.toml`, `Cargo.toml`, `package.json`, `build.gradle.kts`), each with a check
+that the field was really written: a file without the field fails rather than releasing
+the old number.
+
+The tag must be at the tip of the default branch. The version commit is pushed as a
+fast-forward and the push fails otherwise: building the tag's commit and pushing it over
+a branch that has moved on would drop commits, and building the branch tip would release
+commits the tag did not name. The tag is then moved onto the version commit, so the tag,
+the commit and the published files agree.
+
+`versionCode` of Android is `MAJOR * 10000 + MINOR * 100 + PATCH`, which grows with every
+release as long as MINOR and PATCH stay below 100; the job fails otherwise rather than
+produce a code that does not grow.
+
+## Tokens instead of trusted publishing
+
+PyPI's trusted publishing does not support publishing from a reusable workflow, so the
+registries are published to with API tokens, crates.io too so both work alike. The names are
+the same everywhere: `PYPI_API_TOKEN`, `CRATES_IO_API_TOKEN`, `ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Callers pass
+them explicitly: `secrets: inherit` only works within one organization, and the callers
+are in four. A secret that is not set reaches the workflow as an empty string, so a
+missing signing keystore fails the release (unless `android-unsigned` says otherwise)
+rather than publish an unsigned APK without anyone noticing.
+
+## No permissions in the shared workflows
+
+The shared workflows declare no `permissions`, so their jobs get those of the calling job.
+A reusable workflow cannot raise what its caller grants, and a job that asks for more
+stops the whole run before it starts, even when the job would be skipped. Declaring
+`packages: write` for `build-docker` would therefore make every caller grant it. Instead
+each caller grants what the jobs it enables need ([docs/README.md](../docs/README.md)).
+For the same reason `test-osv` runs OSV-Scanner's action directly rather than Google's
+reusable workflow, which asks for `security-events: write`.
+
+The caller's release job grants `contents: write`, so every job of a release holds a
+token that can push. Jobs that build, test or benchmark run code the workflows do not
+control (build scripts, Gradle plugins, tools installed from registries), so their
+checkouts do not keep the token (`persist-credentials: false`); only `version`, which
+pushes, does. Lowering the permissions of those jobs instead would also work, but a job
+that declares permissions makes every caller grant at least those.
+
+## macOS runner queue
+
+Every job that can run on `macos-latest` joins the concurrency group
+`runner-macos-latest` with `queue: max`: they run one at a time and queue rather than
+cancel each other. This keeps a repository from holding many macOS runners at once,
+which are scarce. Other runners get a group unique to the run, job and matrix entry, so
+they run in parallel. The group of a job that a caller may call twice (`test.yml`) also
+includes the project directory, so the two calls do not wait on each other.
+
+actionlint does not know `queue` yet and reports it; that report is expected.
+
+## Gradle retries
+
+Gradle runs through `actions/gradle`, which runs it again (up to three times, a minute
+and then two apart) when it failed only because a dependency repository could not be
+reached. The first release of FirstAlert failed this way: its release job started with an
+empty Gradle home and could not resolve a Gradle plugin, which the test jobs of
+the same run had resolved minutes before from the same commit. Gradle reports an
+unreachable repository and a missing artifact with the same message, so the action
+cannot tell them apart: a dependency that is really missing fails after the last attempt,
+a few minutes later than it would otherwise. A build or test failure is never retried.
+*Set aside:* raising Gradle's own network retries, which do not cover a failure that ends
+as "not found", and retrying every failure, which would run failing tests three times.
+
+## OpenSSL builds
+
+`actions/openssl` installs prebuilt OpenSSL from nercone-rear/openssl, choosing the
+latest release of a version line (`3`, `4`, `3.5`) and checking the download against the
+release's `SHA256SUMS`. On Linux its library directory is registered with the loader in
+`/etc/ld.so.conf.d/00-openssl.conf`: the loader searches the directories in the order of
+those files' names, and a later name (`openssl.conf` sorts after
+`aarch64-linux-gnu.conf`) let Ubuntu's own `libcrypto.so.3` win on ARM runners.
+
+## Docker images
+
+`build-docker` pushes each platform by digest and `publish-docker` joins them into one
+tag, so the platforms build in parallel on native runners instead of under emulation.
+Scheduled builds exist to pick up Debian's updates; without a changing build argument the
+layer cache would keep the old packages, so `docker-debian-suite` passes the state of the
+archive (a hash of its package index and of its security updates) as
+`<SUITE>_PACKAGES_VERSION`, the name the Dockerfiles of nercone-infra already use.

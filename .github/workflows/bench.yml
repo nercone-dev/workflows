@@ -1,0 +1,243 @@
+name: Bench
+
+# Benchmarks, by hand or from release.yml. Each job is off until its input of
+# the same name is true. Shared runners are too noisy for a fixed threshold, so
+# nothing here compares numbers; a benchmark that fails or panics (a
+# regression in what it exercises) fails the job. Results land in artifacts,
+# and in the job summary when bench-script writes one. docs/bench.md lists the
+# inputs.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to benchmark. Empty is the commit of the run.
+        type: string
+        default: ""
+      platforms:
+        description: Platforms that must pass, separated by spaces (docs/platforms.md).
+        type: string
+        default: linux-x86_64
+      experimental-platforms:
+        description: Platforms that run but may fail without failing the workflow.
+        type: string
+        default: ""
+      lfs:
+        description: Check out Git LFS files.
+        type: boolean
+        default: false
+      apt-packages:
+        description: System packages for Ubuntu runners, separated by spaces.
+        type: string
+        default: ""
+      brew-packages:
+        description: System packages for macOS runners, separated by spaces.
+        type: string
+        default: ""
+      choco-packages:
+        description: System packages for Windows runners, separated by spaces.
+        type: string
+        default: ""
+
+      bench-rust:
+        description: cargo bench on every platform.
+        type: boolean
+        default: false
+      rust-directory:
+        description: The directory of the Cargo workspace or package.
+        type: string
+        default: "."
+      rust-features:
+        description: Feature arguments given to cargo bench.
+        type: string
+        default: --all-features
+
+      bench-python:
+        description: python-bench-command on every platform and Python version.
+        type: boolean
+        default: false
+      python-directory:
+        description: The directory of pyproject.toml.
+        type: string
+        default: "."
+      python-versions:
+        description: Python versions, separated by spaces.
+        type: string
+        default: "3.14"
+      python-bench-command:
+        description: The command that runs the Python benchmarks, in python-directory.
+        type: string
+        default: uv run pytest --benchmark-only
+
+      bench-args:
+        description: Further arguments of cargo bench.
+        type: string
+        default: ""
+      bench-env:
+        description: Environment variables of the benchmarks, one per line, KEY=VALUE.
+        type: string
+        default: ""
+      bench-script:
+        description: >-
+          A script of the repository, run with bash after the benchmarks of
+          each job (docs/bench.md, "bench-script"). Empty runs none.
+        type: string
+        default: ""
+      bench-timeout:
+        description: Minutes a benchmark job may take.
+        type: number
+        default: 90
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      platforms: ${{ steps.plan.outputs.platforms }}
+      python: ${{ steps.plan.outputs.python }}
+    steps:
+      - id: plan
+        uses: nercone-dev/workflows/actions/plan@main
+        with:
+          platforms: ${{ inputs.platforms }}
+          experimental-platforms: ${{ inputs.experimental-platforms }}
+          python-versions: ${{ inputs.python-versions }}
+
+  bench-rust:
+    name: Rust (${{ matrix.platform }})${{ matrix.experimental && ' [experimental]' || '' }}
+    needs: plan
+    if: inputs.bench-rust
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ inputs.bench-timeout }}
+    continue-on-error: ${{ matrix.experimental }}
+    # See .docs/design.md, "macOS runner queue".
+    concurrency:
+      group: ${{ matrix.runner == 'macos-latest' && 'runner-macos-latest' || format('{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+      queue: max
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.platforms) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || (startsWith(github.ref, 'refs/tags/') && github.ref) || '' }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - uses: nercone-dev/workflows/actions/setup@main
+        with:
+          apt-packages: ${{ inputs.apt-packages }}
+          brew-packages: ${{ inputs.brew-packages }}
+          choco-packages: ${{ inputs.choco-packages }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.rust-directory }}
+          key: bench-rust-${{ matrix.platform }}
+      - name: Set the environment
+        env:
+          BENCH_ENV: ${{ inputs.bench-env }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bench"
+          {
+            [ -z "$BENCH_ENV" ] || echo "$BENCH_ENV"
+            echo "BENCH_KIND=rust"
+            echo "BENCH_PLATFORM=${{ matrix.platform }}"
+            echo "BENCH_OS=${{ matrix.os }}"
+            echo "BENCH_ARCH=${{ matrix.arch }}"
+            echo "BENCH_TARGET=${{ matrix.target }}"
+            echo "BENCH_RESULTS=$RUNNER_TEMP/bench/bench-rust-${{ matrix.platform }}.txt"
+            echo "BENCH_OUTPUT=$RUNNER_TEMP/bench"
+          } >> "$GITHUB_ENV"
+      - name: cargo bench
+        working-directory: ${{ inputs.rust-directory }}
+        env:
+          RUST_FEATURES: ${{ inputs.rust-features }}
+          BENCH_ARGS: ${{ inputs.bench-args }}
+        run: cargo bench --locked $RUST_FEATURES $BENCH_ARGS > "$BENCH_RESULTS"
+      - name: Run the bench script
+        if: inputs.bench-script != ''
+        env:
+          SCRIPT: ${{ inputs.bench-script }}
+        run: bash "$SCRIPT"
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-rust-${{ matrix.platform }}
+          path: ${{ runner.temp }}/bench
+          if-no-files-found: ignore
+
+  bench-python:
+    name: Python ${{ matrix.python }} (${{ matrix.platform }})${{ matrix.experimental && ' [experimental]' || '' }}
+    needs: plan
+    if: inputs.bench-python
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ inputs.bench-timeout }}
+    continue-on-error: ${{ matrix.experimental }}
+    # See .docs/design.md, "macOS runner queue".
+    concurrency:
+      group: ${{ matrix.runner == 'macos-latest' && 'runner-macos-latest' || format('{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+      queue: max
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.python) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || (startsWith(github.ref, 'refs/tags/') && github.ref) || '' }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - uses: nercone-dev/workflows/actions/setup@main
+        with:
+          apt-packages: ${{ inputs.apt-packages }}
+          brew-packages: ${{ inputs.brew-packages }}
+          choco-packages: ${{ inputs.choco-packages }}
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Set the environment
+        env:
+          BENCH_ENV: ${{ inputs.bench-env }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bench"
+          {
+            [ -z "$BENCH_ENV" ] || echo "$BENCH_ENV"
+            echo "BENCH_KIND=python"
+            echo "BENCH_PLATFORM=${{ matrix.platform }}"
+            echo "BENCH_OS=${{ matrix.os }}"
+            echo "BENCH_ARCH=${{ matrix.arch }}"
+            echo "BENCH_TARGET=${{ matrix.target }}"
+            echo "BENCH_RESULTS=$RUNNER_TEMP/bench/bench-python-${{ matrix.python }}-${{ matrix.platform }}.txt"
+            echo "BENCH_OUTPUT=$RUNNER_TEMP/bench"
+          } >> "$GITHUB_ENV"
+      # The command may write its results to $BENCH_RESULTS (for example
+      # with pytest-benchmark's --benchmark-json "$BENCH_RESULTS").
+      - name: Run the benchmarks
+        working-directory: ${{ inputs.python-directory }}
+        run: ${{ inputs.python-bench-command }}
+      - name: Run the bench script
+        if: inputs.bench-script != ''
+        env:
+          SCRIPT: ${{ inputs.bench-script }}
+        run: bash "$SCRIPT"
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-python-${{ matrix.python }}-${{ matrix.platform }}
+          path: ${{ runner.temp }}/bench
+          if-no-files-found: ignore

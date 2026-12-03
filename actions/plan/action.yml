@@ -1,0 +1,176 @@
+name: Plan
+description: >-
+  Turns the space-separated lists the shared workflows take into job matrices,
+  and reads the release (tag and version) that the run belongs to.
+
+inputs:
+  platforms:
+    description: Platforms that must pass, separated by spaces (see docs/platforms.md).
+    required: true
+  experimental-platforms:
+    description: Platforms that run but may fail without failing the workflow.
+    default: ""
+  python-versions:
+    description: Python versions, separated by spaces.
+    default: ""
+  node-versions:
+    description: Node.js versions, separated by spaces.
+    default: ""
+  openssl-versions:
+    description: OpenSSL version lines (such as 3 or 3.5), separated by spaces.
+    default: ""
+  docker-images:
+    description: >-
+      Docker images, one per line: the Dockerfile stage (target), then the
+      image name, separated by spaces.
+    default: ""
+  token:
+    description: Token that may read the repository's releases.
+    default: ${{ github.token }}
+
+outputs:
+  platforms:
+    description: JSON list of platform objects, the experimental ones included.
+    value: ${{ steps.plan.outputs.platforms }}
+  primary:
+    description: JSON object of the first platform, for jobs that run once.
+    value: ${{ steps.plan.outputs.primary }}
+  python:
+    description: JSON list of platform objects with python and openssl keys.
+    value: ${{ steps.plan.outputs.python }}
+  node:
+    description: JSON list of the primary platform object with a node key.
+    value: ${{ steps.plan.outputs.node }}
+  docker:
+    description: >-
+      JSON list of the Linux platform objects with target, image and docker
+      (the Docker architecture) keys, one per image and platform.
+    value: ${{ steps.plan.outputs.docker }}
+  images:
+    description: JSON list of the images, objects with target and image keys.
+    value: ${{ steps.plan.outputs.images }}
+  tag:
+    description: The release tag of this run, or empty when the run is not for a release.
+    value: ${{ steps.release.outputs.tag }}
+  version:
+    description: The tag without its leading "v", or empty.
+    value: ${{ steps.release.outputs.version }}
+  skip:
+    description: >-
+      "true" when another run handles this release (see .docs/design.md,
+      "Two triggers for one release"), otherwise "false".
+    value: ${{ steps.release.outputs.skip }}
+
+runs:
+  using: composite
+  steps:
+    - id: plan
+      shell: bash
+      env:
+        PLATFORMS: ${{ inputs.platforms }}
+        EXPERIMENTAL: ${{ inputs.experimental-platforms }}
+        PYTHON_VERSIONS: ${{ inputs.python-versions }}
+        NODE_VERSIONS: ${{ inputs.node-versions }}
+        OPENSSL_VERSIONS: ${{ inputs.openssl-versions }}
+        DOCKER_IMAGES: ${{ inputs.docker-images }}
+      run: |
+        set -euo pipefail
+
+        # One entry per supported platform. "deployment" is the oldest macOS
+        # the binaries are built for, "container" the manylinux image Linux
+        # wheels are built in, "wheel" the platform tag of such a wheel.
+        table='{
+          "linux-x86_64":   {"os": "linux",   "arch": "x86_64",  "runner": "ubuntu-latest",    "target": "x86_64-unknown-linux-gnu",  "container": "quay.io/pypa/manylinux_2_28_x86_64",  "wheel": "manylinux_2_28_x86_64",  "deployment": ""},
+          "linux-aarch64":  {"os": "linux",   "arch": "aarch64", "runner": "ubuntu-24.04-arm", "target": "aarch64-unknown-linux-gnu", "container": "quay.io/pypa/manylinux_2_28_aarch64", "wheel": "manylinux_2_28_aarch64", "deployment": ""},
+          "macos-x86_64":   {"os": "macos",   "arch": "x86_64",  "runner": "macos-15-intel",   "target": "x86_64-apple-darwin",       "container": "", "wheel": "macosx_10_12_x86_64", "deployment": "10.12"},
+          "macos-aarch64":  {"os": "macos",   "arch": "aarch64", "runner": "macos-latest",     "target": "aarch64-apple-darwin",      "container": "", "wheel": "macosx_11_0_arm64",   "deployment": "11.0"},
+          "windows-x86_64": {"os": "windows", "arch": "x86_64",  "runner": "windows-latest",   "target": "x86_64-pc-windows-msvc",    "container": "", "wheel": "win_amd64",           "deployment": ""},
+          "windows-aarch64":{"os": "windows", "arch": "aarch64", "runner": "windows-11-arm",   "target": "aarch64-pc-windows-msvc",   "container": "", "wheel": "win_arm64",           "deployment": ""}
+        }'
+
+        platforms=$(jq -cn --argjson table "$table" --arg required "$PLATFORMS" --arg experimental "$EXPERIMENTAL" '
+          def words: [splits("\\s+")] | map(select(. != ""));
+          def entry($name; $experimental):
+            if $table[$name] == null then error("unknown platform \"\($name)\"; see docs/platforms.md")
+            else $table[$name] + {platform: $name, experimental: $experimental} end;
+          ($required | words) as $required
+          | ($experimental | words) as $experimental
+          | if ($required | length) == 0 then error("platforms is empty") else . end
+          | [($required[] | entry(.; false)), ($experimental[] | select(. as $name | $required | index($name) | not) | entry(.; true))]
+          | unique_by(.platform) as $unique
+          | if ($unique | length) != length then error("a platform is listed twice") else . end')
+
+        python=$(jq -cn --argjson platforms "$platforms" --arg versions "$PYTHON_VERSIONS" --arg openssl "$OPENSSL_VERSIONS" '
+          def words: [splits("\\s+")] | map(select(. != ""));
+          ($versions | words) as $versions
+          | ($openssl | words | if length == 0 then [""] else . end) as $openssl
+          | [$platforms[] as $platform | $versions[] as $version | $openssl[] as $major
+             | $platform + {python: $version, openssl: $major}]')
+
+        node=$(jq -cn --argjson platforms "$platforms" --arg versions "$NODE_VERSIONS" '
+          [([$versions | splits("\\s+")] | map(select(. != "")))[] as $version | $platforms[0] + {node: $version}]')
+
+        images=$(jq -cn --arg lines "$DOCKER_IMAGES" '
+          [$lines | split("\n")[] | split(" ") | map(select(. != "")) | select(length > 0)
+           | if length != 2 then error("docker-images: \"\(join(" "))\" is not \"TARGET IMAGE\"")
+             elif (.[1] | test("^[a-z0-9][a-z0-9._-]*$") | not) then error("docker-images: \"\(.[1])\" is not a lowercase image name without /")
+             else {target: .[0], image: .[1]} end]')
+
+        docker=$(jq -cn --argjson platforms "$platforms" --argjson images "$images" '
+          {"x86_64": "amd64", "aarch64": "arm64"} as $architectures
+          | [$platforms[] | select(.os == "linux")] as $linux
+          | if ($images | length) > 0 and ($linux | length) == 0 then error("Docker images need a linux platform") else . end
+          | [$linux[] as $platform | $images[] as $image | $platform + $image + {docker: $architectures[$platform.arch]}]')
+
+        {
+          echo "platforms=$platforms"
+          echo "primary=$(jq -c '.[0]' <<< "$platforms")"
+          echo "python=$python"
+          echo "node=$node"
+          echo "images=$images"
+          echo "docker=$docker"
+        } >> "$GITHUB_OUTPUT"
+
+    - id: release
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+        EVENT: ${{ github.event_name }}
+        REF_TYPE: ${{ github.ref_type }}
+        REF_NAME: ${{ github.ref_name }}
+        RELEASE_TAG: ${{ github.event.release.tag_name }}
+        PRERELEASE: ${{ github.event.release.prerelease }}
+      run: |
+        set -euo pipefail
+
+        tag=""
+        skip=false
+        if [ "$EVENT" = release ]; then
+          tag="$RELEASE_TAG"
+          # A prerelease is published for people to try; it is not released.
+          [ "$PRERELEASE" = true ] && skip=true
+        elif [ "$EVENT" = push ] && [ "$REF_TYPE" = tag ]; then
+          tag="$REF_NAME"
+          # Publishing a release in the web interface with a new tag sends a
+          # release event and a push event; the release run does the work.
+          if gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx false; then
+            echo "::notice::$tag already has a published release; the run for that release handles it"
+            skip=true
+          fi
+        fi
+
+        version=""
+        if [ -n "$tag" ]; then
+          version="${tag#v}"
+          if [ "$skip" = false ] && ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$tag is not vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+        fi
+
+        {
+          echo "tag=$tag"
+          echo "version=$version"
+          echo "skip=$skip"
+        } >> "$GITHUB_OUTPUT"

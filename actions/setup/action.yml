@@ -1,0 +1,54 @@
+name: Setup
+description: >-
+  Installs the system packages a job needs, with the package manager of the
+  runner (or container) it runs on. A list for another package manager is ignored.
+
+inputs:
+  apt-packages:
+    description: Packages for apt (Ubuntu runners), separated by spaces.
+    default: ""
+  dnf-packages:
+    description: Packages for dnf (the manylinux containers), separated by spaces.
+    default: ""
+  brew-packages:
+    description: Packages for Homebrew (macOS runners), separated by spaces.
+    default: ""
+  choco-packages:
+    description: Packages for Chocolatey (Windows runners), separated by spaces.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install system packages
+      shell: bash
+      env:
+        APT: ${{ inputs.apt-packages }}
+        DNF: ${{ inputs.dnf-packages }}
+        BREW: ${{ inputs.brew-packages }}
+        CHOCO: ${{ inputs.choco-packages }}
+      run: |
+        set -euo pipefail
+        # Word splitting of the lists is intended: they are separated by spaces.
+        if command -v dnf > /dev/null; then
+          [ -z "$DNF" ] || dnf install -y $DNF
+        elif command -v apt-get > /dev/null; then
+          [ -z "$APT" ] || { sudo apt-get update && sudo apt-get install -y $APT; }
+        elif [ "$RUNNER_OS" = macOS ]; then
+          [ -z "$BREW" ] || brew install $BREW
+        elif [ "$RUNNER_OS" = Windows ]; then
+          [ -z "$CHOCO" ] || choco install -y --no-progress $CHOCO
+          # Chocolatey does not put every tool it installs on PATH for the
+          # next steps; these are where it installs the common build tools.
+          for package in $CHOCO; do
+            case "$package" in
+              cmake) echo 'C:\Program Files\CMake\bin' >> "$GITHUB_PATH" ;;
+              nasm) echo 'C:\Program Files\NASM' >> "$GITHUB_PATH" ;;
+              strawberryperl) echo 'C:\Strawberry\perl\bin' >> "$GITHUB_PATH" ;;
+              llvm)
+                echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
+                echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
+                ;;
+            esac
+          done
+        fi

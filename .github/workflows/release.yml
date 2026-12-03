@@ -1,0 +1,1065 @@
+name: Release
+
+# Writes the version of the release into the sources, builds, packages and
+# publishes. Each job is off until its input of the same name is true, and the
+# inputs after it say what it builds. docs/release.md lists them all; the
+# order of the jobs and why is in .docs/design.md.
+#
+# The caller runs its tests first and decides the triggers: a vX.Y.Z tag push
+# and a published release for a release, or anything else (a push to main, a
+# schedule) for jobs that need no version, such as build-docker.
+
+on:
+  workflow_call:
+    inputs:
+      # Where the jobs run.
+      platforms:
+        description: Platforms the per-platform builds run on, separated by spaces (docs/platforms.md).
+        type: string
+        default: linux-x86_64
+      experimental-platforms:
+        description: Platforms that are built but may fail without failing the workflow.
+        type: string
+        default: ""
+      lfs:
+        description: Check out Git LFS files.
+        type: boolean
+        default: false
+      apt-packages:
+        description: System packages for Ubuntu runners, separated by spaces.
+        type: string
+        default: ""
+      dnf-packages:
+        description: System packages for the manylinux containers of build-python, separated by spaces.
+        type: string
+        default: ""
+      brew-packages:
+        description: System packages for macOS runners, separated by spaces.
+        type: string
+        default: ""
+      choco-packages:
+        description: System packages for Windows runners, separated by spaces.
+        type: string
+        default: ""
+      name:
+        description: The base name of the release files. Empty is the repository name.
+        type: string
+        default: ""
+
+      # version
+      version:
+        description: Write the version of the tag into version-files, commit it to the default branch and move the tag onto that commit.
+        type: boolean
+        default: false
+      version-files:
+        description: >-
+          Files that carry the version, separated by spaces: pyproject.toml,
+          Cargo.toml, package.json or build.gradle.kts, each in any directory.
+        type: string
+        default: ""
+
+      # Rust
+      build-rust:
+        description: cargo build on every platform, and upload rust-artifacts.
+        type: boolean
+        default: false
+      build-rustdoc:
+        description: cargo doc, packaged as NAME-VERSION-rustdoc archives.
+        type: boolean
+        default: false
+      publish-rust:
+        description: cargo publish to crates.io (secret CRATES_IO_API_TOKEN).
+        type: boolean
+        default: false
+      rust-directory:
+        description: The directory of the Cargo workspace or package.
+        type: string
+        default: "."
+      rust-profile:
+        description: The Cargo profile to build with.
+        type: string
+        default: release
+      rust-features:
+        description: Feature arguments given to every cargo command.
+        type: string
+        default: --all-features
+      rust-build-args:
+        description: Further arguments of cargo build, such as --lib.
+        type: string
+        default: ""
+      rust-artifacts:
+        description: >-
+          Files build-rust keeps, as bash globs (extglob and globstar)
+          relative to rust-directory, separated by spaces or lines. Each must
+          match at least one file.
+        type: string
+        default: ""
+      rust-publish-args:
+        description: Further arguments of cargo publish, such as --workspace.
+        type: string
+        default: ""
+
+      # Python
+      build-python:
+        description: uv build; with python-native-library, one wheel per platform.
+        type: boolean
+        default: false
+      publish-python:
+        description: uv publish to PyPI (secret PYPI_API_TOKEN).
+        type: boolean
+        default: false
+      python-directory:
+        description: The directory of pyproject.toml.
+        type: string
+        default: "."
+      python-native-library:
+        description: >-
+          For a package that loads a library built from rust-directory: that
+          library, as a bash glob relative to rust-directory. Empty builds a
+          pure Python package once.
+        type: string
+        default: ""
+      python-native-destination:
+        description: The directory, relative to python-directory, that the library is copied into.
+        type: string
+        default: ""
+
+      # Android
+      build-android:
+        description: Build the release APK with Gradle and sign it (secrets ANDROID_*).
+        type: boolean
+        default: false
+      android-ndk:
+        description: The NDK version (required by build-android).
+        type: string
+        default: ""
+      android-java:
+        description: The Java version Gradle runs on.
+        type: string
+        default: "21"
+      android-rust-targets:
+        description: Rust targets the application's native code is built for, separated by spaces.
+        type: string
+        default: aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      android-build-tasks:
+        description: Gradle tasks and options of build-android.
+        type: string
+        default: :app:assembleRelease --stacktrace
+      android-apk:
+        description: The APK Gradle builds, as a bash glob; it must match exactly one file.
+        type: string
+        default: app/build/outputs/apk/release/*.apk
+      android-unsigned:
+        description: Release the APK unsigned when ANDROID_KEYSTORE_BASE64 is not set, instead of failing.
+        type: boolean
+        default: false
+
+      # Docker
+      build-docker:
+        description: Build every image on every Linux platform and push it by digest.
+        type: boolean
+        default: false
+      publish-docker:
+        description: Tag the images built by build-docker (latest, sha-COMMIT and, for a release, VERSION).
+        type: boolean
+        default: false
+      docker-images:
+        description: Images, one per line, "TARGET IMAGE" (the Dockerfile stage, then the image name).
+        type: string
+        default: ""
+      docker-build-args:
+        description: Build arguments, one per line, KEY=VALUE.
+        type: string
+        default: ""
+      docker-registry:
+        description: The registry and namespace the images are pushed to. Empty is ghcr.io/OWNER.
+        type: string
+        default: ""
+      docker-debian-suite:
+        description: >-
+          A Debian suite (such as trixie) whose archive state is passed as the
+          build argument SUITE_PACKAGES_VERSION (TRIXIE_PACKAGES_VERSION for
+          trixie), so a rebuild picks up updates.
+        type: string
+        default: ""
+
+      # package
+      package:
+        description: Assemble the release files and attach them to the GitHub release of the tag (created when missing).
+        type: boolean
+        default: false
+      package-layout:
+        description: >-
+          The contents of the NAME-VERSION[-ARCH-OS] archives, one entry per
+          line: "DESTINATION SOURCE..." (docs/release.md, "package"). Empty
+          makes no archive.
+        type: string
+        default: ""
+      package-formats:
+        description: Archive formats, separated by spaces (tar.gz, tar.xz, zip, 7z).
+        type: string
+        default: tar.gz tar.xz zip 7z
+      release-files:
+        description: Further files attached as they are, as bash globs in the package staging directory (docs/release.md).
+        type: string
+        default: ""
+
+      # bench
+      bench:
+        description: Run bench.yml after everything else, with the bench-* inputs.
+        type: boolean
+        default: false
+      bench-rust:
+        type: boolean
+        default: false
+      bench-python:
+        type: boolean
+        default: false
+      bench-platforms:
+        description: Platforms of bench. Empty is platforms.
+        type: string
+        default: ""
+      bench-experimental-platforms:
+        description: Experimental platforms of bench, separated by spaces.
+        type: string
+        default: ""
+      bench-args:
+        type: string
+        default: ""
+      bench-env:
+        type: string
+        default: ""
+      bench-script:
+        type: string
+        default: ""
+      bench-timeout:
+        type: number
+        default: 90
+      python-versions:
+        description: Python versions of bench-python, separated by spaces.
+        type: string
+        default: "3.14"
+      python-bench-command:
+        type: string
+        default: uv run pytest --benchmark-only
+    secrets:
+      CRATES_IO_API_TOKEN:
+        required: false
+      PYPI_API_TOKEN:
+        required: false
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  PROFILE: ${{ inputs.rust-profile }}
+  RUST_FEATURES: ${{ inputs.rust-features }}
+  NAME: ${{ inputs.name || github.event.repository.name }}
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      platforms: ${{ steps.plan.outputs.platforms }}
+      primary: ${{ steps.plan.outputs.primary }}
+      docker: ${{ steps.plan.outputs.docker }}
+      images: ${{ steps.plan.outputs.images }}
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      skip: ${{ steps.plan.outputs.skip }}
+      debian: ${{ steps.debian.outputs.version }}
+    steps:
+      - id: plan
+        uses: nercone-dev/workflows/actions/plan@main
+        with:
+          platforms: ${{ inputs.platforms }}
+          experimental-platforms: ${{ inputs.experimental-platforms }}
+          docker-images: ${{ inputs.docker-images }}
+      - name: Check the inputs
+        shell: bash
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+          NEEDS_TAG: ${{ inputs.version || inputs.package || inputs.publish-rust || inputs.publish-python || inputs.build-android }}
+        run: |
+          set -euo pipefail
+          if [ "$NEEDS_TAG" = true ] && [ -z "$TAG" ]; then
+            echo "::error::version, package, publish-rust, publish-python and build-android need a run for a vX.Y.Z tag or a published release"
+            exit 1
+          fi
+      # The state of the archive, not a version: it changes whenever the
+      # suite or its security updates change, which is what a rebuild needs.
+      - id: debian
+        name: Read the state of the Debian archive
+        if: inputs.docker-debian-suite != ''
+        shell: bash
+        env:
+          SUITE: ${{ inputs.docker-debian-suite }}
+        run: |
+          set -euo pipefail
+          hash() {
+            curl -fsSL "$1" | awk '/^SHA256:/ { in_sha = 1; next } in_sha && !found && / main\/binary-amd64\/Packages$/ { print $1; found = 1 }'
+          }
+          main=$(hash "https://deb.debian.org/debian/dists/$SUITE/Release")
+          security=$(hash "https://security.debian.org/debian-security/dists/$SUITE-security/Release")
+          [ -n "$main" ] && [ -n "$security" ] || { echo "::error::could not read the $SUITE archive"; exit 1; }
+          echo "Debian $SUITE ${main:0:16}-${security:0:16}"
+          echo "version=${main:0:16}-${security:0:16}" >> "$GITHUB_OUTPUT"
+
+  version:
+    name: Version
+    needs: plan
+    if: needs.plan.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The tag by name, not the commit of the event: a run for a tag that
+      # an earlier run has moved onto its version commit (a second trigger,
+      # or a re-run) checks out that commit, where checkout would otherwise
+      # fail on the tag having moved.
+      - uses: actions/checkout@v7
+        if: inputs.version
+        with:
+          ref: refs/tags/${{ needs.plan.outputs.tag }}
+          lfs: ${{ inputs.lfs }}
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        if: inputs.version
+      - name: Write the version into the sources
+        if: inputs.version
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          FILES: ${{ inputs.version-files }}
+        run: |
+          set -euo pipefail
+          [ -n "$FILES" ] || { echo "::error::version needs version-files"; exit 1; }
+          [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]
+          major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
+
+          # Sets "version = ..." inside the first of the given TOML tables
+          # that the file has, and fails when it has none of them.
+          toml() {
+            local file=$1
+            shift
+            for table in "$@"; do
+              if grep -qxF "[$table]" "$file"; then
+                sed -i "/^\[${table//./\\.}\]\$/,/^\[/s/^version = \".*\"/version = \"$VERSION\"/" "$file"
+                sed -n "/^\[${table//./\\.}\]\$/,/^\[/p" "$file" | grep -qxF "version = \"$VERSION\"" \
+                  || { echo "::error::$file has no version in [$table]"; exit 1; }
+                return
+              fi
+            done
+            echo "::error::$file has none of the tables $*"
+            exit 1
+          }
+
+          for file in $FILES; do
+            [ -f "$file" ] || { echo "::error::$file does not exist"; exit 1; }
+            directory=$(dirname "$file")
+            case "$(basename "$file")" in
+              pyproject.toml)
+                toml "$file" project
+                if [ -f "$directory/uv.lock" ]; then (cd "$directory" && uv lock); fi
+                ;;
+              Cargo.toml)
+                toml "$file" workspace.package package
+                (cd "$directory" && cargo update --workspace)
+                ;;
+              package.json)
+                (cd "$directory" && npm pkg set version="$VERSION")
+                if [ -f "$directory/package-lock.json" ]; then (cd "$directory" && npm install --package-lock-only --ignore-scripts); fi
+                ;;
+              build.gradle.kts)
+                # versionCode must grow with every release: MAJOR*10000 + MINOR*100 + PATCH.
+                if [ "$minor" -ge 100 ] || [ "$patch" -ge 100 ]; then
+                  echo "::error::versionCode needs MINOR and PATCH below 100"
+                  exit 1
+                fi
+                code=$(( major * 10000 + minor * 100 + patch ))
+                sed -i "s/^\( *\)versionName = \".*\"/\1versionName = \"$VERSION\"/; s/^\( *\)versionCode = .*/\1versionCode = $code/" "$file"
+                if ! grep -q "versionName = \"$VERSION\"" "$file" || ! grep -q "versionCode = $code\$" "$file"; then
+                  echo "::error::$file has no versionName and versionCode"
+                  exit 1
+                fi
+                ;;
+              *)
+                echo "::error::the version of $file cannot be written; see docs/release.md, \"version\""
+                exit 1
+                ;;
+            esac
+          done
+          git status --short
+      - name: Commit the version and move the tag onto it
+        id: commit
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+          WRITE: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$WRITE" = true ] && ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -qam "Release $TAG"
+            # A push that is not a fast-forward fails: the tag must point at
+            # the tip of the default branch, or the release would drop the
+            # commits after it.
+            git push origin "HEAD:refs/heads/$BRANCH" \
+              || { echo "::error::$TAG is not at the tip of $BRANCH; tag the tip and release again"; exit 1; }
+            git tag -f "$TAG"
+            git push --force origin "refs/tags/$TAG"
+            echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          elif [ "$WRITE" = true ]; then
+            echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          else
+            echo "commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-rust:
+    name: Rust (${{ matrix.platform }})
+    needs: [plan, version]
+    if: inputs.build-rust
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.experimental }}
+    # See .docs/design.md, "macOS runner queue".
+    concurrency:
+      group: ${{ matrix.runner == 'macos-latest' && 'runner-macos-latest' || format('{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+      queue: max
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.platforms) }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.rust-directory }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - uses: nercone-dev/workflows/actions/setup@main
+        with:
+          apt-packages: ${{ inputs.apt-packages }}
+          brew-packages: ${{ inputs.brew-packages }}
+          choco-packages: ${{ inputs.choco-packages }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.rust-directory }}
+          key: build-rust-${{ matrix.platform }}
+      - name: cargo build
+        env:
+          BUILD_ARGS: ${{ inputs.rust-build-args }}
+        run: cargo build --locked --profile "$PROFILE" $RUST_FEATURES $BUILD_ARGS
+      - name: Collect the artifacts
+        env:
+          ARTIFACTS: ${{ inputs.rust-artifacts }}
+        run: |
+          set -euo pipefail
+          shopt -s extglob globstar nullglob
+          [ -n "$ARTIFACTS" ] || { echo "::error::build-rust needs rust-artifacts"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/rust"
+          set -f
+          patterns=($ARTIFACTS)
+          set +f
+          for pattern in "${patterns[@]}"; do
+            matches=($pattern)
+            [ ${#matches[@]} -gt 0 ] || { echo "::error::$pattern matches nothing"; exit 1; }
+            cp -R "${matches[@]}" "$RUNNER_TEMP/rust/"
+          done
+          find "$RUNNER_TEMP/rust" -type f | sort
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rust-${{ matrix.platform }}
+          path: ${{ runner.temp }}/rust
+          if-no-files-found: error
+
+  build-rustdoc:
+    name: Rustdoc
+    needs: [plan, version]
+    if: inputs.build-rustdoc
+    runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.rust-directory }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - uses: nercone-dev/workflows/actions/setup@main
+        with:
+          apt-packages: ${{ inputs.apt-packages }}
+          brew-packages: ${{ inputs.brew-packages }}
+          choco-packages: ${{ inputs.choco-packages }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.rust-directory }}
+          key: build-rustdoc
+      - name: cargo doc
+        id: doc
+        run: |
+          set -euo pipefail
+          cargo doc --workspace --no-deps --locked --profile "$PROFILE" $RUST_FEATURES
+          echo "directory=$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory)/doc" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rustdoc
+          path: ${{ steps.doc.outputs.directory }}
+          if-no-files-found: error
+
+  build-python:
+    name: Python (${{ inputs.python-native-library != '' && matrix.platform || 'any' }})
+    needs: [plan, version]
+    if: inputs.build-python
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.experimental }}
+    container: ${{ inputs.python-native-library != '' && matrix.container || '' }}
+    # See .docs/design.md, "macOS runner queue".
+    concurrency:
+      group: ${{ matrix.runner == 'macos-latest' && 'runner-macos-latest' || format('{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+      queue: max
+    strategy:
+      fail-fast: false
+      matrix:
+        # A pure Python package is built once; one that carries a native
+        # library, once per platform.
+        include: ${{ inputs.python-native-library != '' && fromJSON(needs.plan.outputs.platforms) || fromJSON(format('[{0}]', needs.plan.outputs.primary)) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      NATIVE: ${{ inputs.python-native-library }}
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - name: Mark the workspace as a safe directory
+        if: inputs.python-native-library != '' && matrix.container != ''
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          # uv builds with a CPython of the image rather than downloading one.
+          echo "/opt/python/cp312-cp312/bin" >> "$GITHUB_PATH"
+      - if: inputs.python-native-library != ''
+        uses: nercone-dev/workflows/actions/setup@main
+        with:
+          apt-packages: ${{ inputs.apt-packages }}
+          dnf-packages: ${{ inputs.dnf-packages }}
+          brew-packages: ${{ inputs.brew-packages }}
+          choco-packages: ${{ inputs.choco-packages }}
+      - if: inputs.python-native-library != ''
+        uses: dtolnay/rust-toolchain@stable
+      - if: inputs.python-native-library != ''
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.rust-directory }}
+          key: build-python-${{ matrix.platform }}
+      - name: Build the library into the package
+        if: inputs.python-native-library != ''
+        working-directory: ${{ inputs.rust-directory }}
+        env:
+          DESTINATION: ${{ github.workspace }}/${{ inputs.python-directory }}/${{ inputs.python-native-destination }}
+        run: |
+          set -euo pipefail
+          shopt -s extglob globstar nullglob
+          cargo build --lib --locked --profile "$PROFILE" $RUST_FEATURES
+          matches=($NATIVE)
+          [ ${#matches[@]} -gt 0 ] || { echo "::error::$NATIVE matches nothing"; exit 1; }
+          [ -d "$DESTINATION" ] || { echo "::error::$DESTINATION is not a directory"; exit 1; }
+          cp "${matches[@]}" "$DESTINATION/"
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - name: uv build
+        working-directory: ${{ inputs.python-directory }}
+        env:
+          WHEEL: ${{ matrix.wheel }}
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          if [ -n "$NATIVE" ]; then
+            uv build --wheel
+            # The wheel carries a library for one platform only.
+            uvx --from wheel wheel tags --platform-tag "$WHEEL" --remove dist/*.whl
+          else
+            uv build
+          fi
+          ls -l dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: python-${{ inputs.python-native-library != '' && matrix.platform || 'any' }}
+          path: ${{ inputs.python-directory }}/dist
+          if-no-files-found: error
+
+  build-android:
+    name: Android
+    needs: [plan, version]
+    if: inputs.build-android
+    runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the inputs
+        env:
+          NDK: ${{ inputs.android-ndk }}
+        run: '[ -n "$NDK" ] || { echo "::error::build-android needs android-ndk"; exit 1; }'
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.android-java }}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Add the Rust targets
+        env:
+          TARGETS: ${{ inputs.android-rust-targets }}
+        run: rustup target add $TARGETS
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: build-android
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools ndk;${{ inputs.android-ndk }}
+      - uses: gradle/actions/setup-gradle@v6
+      - uses: nercone-dev/workflows/actions/gradle@main
+        with:
+          tasks: ${{ inputs.android-build-tasks }}
+      - name: Sign the APK
+        env:
+          APK: ${{ inputs.android-apk }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          UNSIGNED: ${{ inputs.android-unsigned }}
+        run: |
+          set -euo pipefail
+          shopt -s extglob globstar nullglob
+          matches=($APK)
+          [ ${#matches[@]} -eq 1 ] || { echo "::error::$APK matches ${#matches[@]} files, not one"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/android"
+          out="$RUNNER_TEMP/android/$NAME-$TAG.apk"
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            [ "$UNSIGNED" = true ] || { echo "::error::ANDROID_KEYSTORE_BASE64 is not set; set it, or android-unsigned to release an unsigned APK"; exit 1; }
+            echo "::warning::the APK is released unsigned"
+            cp "${matches[0]}" "$out"
+          else
+            for secret in KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+              [ -n "${!secret}" ] || { echo "::error::ANDROID_$secret is not set"; exit 1; }
+            done
+            keystore="$RUNNER_TEMP/release.jks"
+            trap 'rm -f "$keystore"' EXIT
+            echo "$KEYSTORE_BASE64" | base64 -d > "$keystore"
+            apksigner="$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
+            [ -x "$apksigner" ] || { echo "::error::apksigner is not installed"; exit 1; }
+            "$apksigner" sign --ks "$keystore" --ks-pass env:KEYSTORE_PASSWORD \
+              --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASSWORD --out "$out" "${matches[0]}"
+            "$apksigner" verify "$out"
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android
+          path: ${{ runner.temp }}/android
+          if-no-files-found: error
+
+  build-docker:
+    name: Docker ${{ matrix.image }} (${{ matrix.platform }})
+    needs: [plan, version]
+    if: inputs.build-docker
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.docker) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      REGISTRY: ${{ inputs.docker-registry || format('ghcr.io/{0}', github.repository_owner) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - name: Name the image
+        id: image
+        env:
+          IMAGE: ${{ matrix.image }}
+          DEBIAN: ${{ needs.plan.outputs.debian }}
+          SUITE: ${{ inputs.docker-debian-suite }}
+          ARGS: ${{ inputs.docker-build-args }}
+        run: |
+          set -euo pipefail
+          # Registries need lowercase names; GitHub owners may have capitals.
+          {
+            echo "name=${REGISTRY,,}/$IMAGE"
+            echo "registry=${REGISTRY%%/*}"
+            delimiter="EOF-$(openssl rand -hex 16)"
+            echo "args<<$delimiter"
+            [ -z "$ARGS" ] || echo "$ARGS"
+            [ -z "$DEBIAN" ] || echo "${SUITE^^}_PACKAGES_VERSION=$DEBIAN"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ${{ steps.image.outputs.registry }}
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          platforms: linux/${{ matrix.docker }}
+          pull: true
+          build-args: ${{ steps.image.outputs.args }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ needs.version.outputs.commit }}
+          outputs: type=image,name=${{ steps.image.outputs.name }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.target }}-${{ matrix.docker }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}-${{ matrix.docker }}
+      - name: Record the digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: docker+${{ matrix.image }}+${{ matrix.docker }}
+          path: ${{ runner.temp }}/digests/*
+          retention-days: 1
+          if-no-files-found: error
+
+  package:
+    name: Package
+    needs: [plan, version, build-rust, build-rustdoc, build-python, build-android, build-docker, publish-rust, publish-python]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.version.result == 'success' && inputs.package }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+          path: repo
+      - name: Install the archivers
+        run: sudo apt-get update && sudo apt-get install -y p7zip-full xz-utils zip
+      - uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/staging
+      - name: Assemble the release files
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          PLATFORMS: ${{ needs.plan.outputs.platforms }}
+          LAYOUT: ${{ inputs.package-layout }}
+          FORMATS: ${{ inputs.package-formats }}
+          RELEASE_FILES: ${{ inputs.release-files }}
+          PER_PLATFORM: ${{ inputs.build-rust || (inputs.build-python && inputs.python-native-library != '') }}
+        run: |
+          set -euo pipefail
+          shopt -s extglob globstar nullglob
+          staging="$RUNNER_TEMP/staging"
+          assets="$RUNNER_TEMP/assets"
+          mkdir -p "$assets"
+          ln -s "$GITHUB_WORKSPACE/repo" "$staging/repo"
+
+          # A view is the staging directory as one platform sees it: rust/
+          # and python/ are that platform's builds.
+          view() {
+            local platform=$1 view="$RUNNER_TEMP/view-$1"
+            mkdir -p "$view"
+            for entry in "$staging"/*; do
+              ln -sfn "$entry" "$view/$(basename "$entry")"
+            done
+            [ ! -d "$staging/rust-$platform" ] || ln -sfn "$staging/rust-$platform" "$view/rust"
+            if [ "$platform" = all ]; then
+              mkdir -p "$view/python"
+              for file in "$staging"/python-*/*; do
+                ln -sfn "$file" "$view/python/$(basename "$file")"
+              done
+            elif [ -d "$staging/python-$platform" ]; then
+              ln -sfn "$staging/python-$platform" "$view/python"
+            elif [ -d "$staging/python-any" ]; then
+              ln -sfn "$staging/python-any" "$view/python"
+            fi
+            echo "$view"
+          }
+
+          archive() {
+            local directory=$1 name=$2
+            for format in $FORMATS; do
+              case "$format" in
+                tar.gz) tar -C "$directory/.." -czhf "$assets/$name.tar.gz" "$name" ;;
+                tar.xz) tar -C "$directory/.." -cJhf "$assets/$name.tar.xz" "$name" ;;
+                zip) (cd "$directory/.." && zip -qr "$assets/$name.zip" "$name") ;;
+                7z) (cd "$directory/.." && 7z a -bso0 "$assets/$name.7z" "$name") ;;
+                *) echo "::error::unknown archive format $format"; exit 1 ;;
+              esac
+            done
+          }
+
+          # One line of package-layout: "DESTINATION SOURCE...". A destination
+          # ending in / is a directory that receives every match; any other
+          # is a file name, and its sources must match exactly one file.
+          assemble() {
+            local view=$1 root=$2 destination sources source found matches
+            while read -r destination sources; do
+              [ -n "$destination" ] || continue
+              matches=()
+              set -f
+              sources=($sources)
+              set +f
+              for source in "${sources[@]}"; do
+                found=("$view"/$source)
+                [ ${#found[@]} -gt 0 ] || { echo "::error::$source matches nothing"; exit 1; }
+                matches+=("${found[@]}")
+              done
+              [ ${#matches[@]} -gt 0 ] || { echo "::error::$destination has no source"; exit 1; }
+              if [[ "$destination" == */ ]]; then
+                mkdir -p "$root/$destination"
+                cp -RL "${matches[@]}" "$root/$destination"
+              else
+                [ ${#matches[@]} -eq 1 ] || { echo "::error::$destination needs exactly one file, not ${#matches[@]}"; exit 1; }
+                mkdir -p "$(dirname "$root/$destination")"
+                cp -RL "${matches[0]}" "$root/$destination"
+              fi
+            done <<< "$LAYOUT"
+          }
+
+          if [ -n "$LAYOUT" ]; then
+            if [ "$PER_PLATFORM" = true ]; then
+              while IFS= read -r row; do
+                platform=$(jq -r .platform <<< "$row")
+                if [ ! -d "$staging/rust-$platform" ] && [ ! -d "$staging/python-$platform" ]; then
+                  if [ "$(jq -r .experimental <<< "$row")" = true ]; then
+                    echo "::warning::nothing was built for $platform; it is not packaged"
+                    continue
+                  fi
+                  echo "::error::nothing was built for $platform"
+                  exit 1
+                fi
+                name="$NAME-$VERSION-$(jq -r '.arch + "-" + .os' <<< "$row")"
+                root="$RUNNER_TEMP/archives/$name"
+                mkdir -p "$root"
+                assemble "$(view "$platform")" "$root"
+                archive "$root" "$name"
+              done < <(jq -c '.[]' <<< "$PLATFORMS")
+            else
+              name="$NAME-$VERSION"
+              root="$RUNNER_TEMP/archives/$name"
+              mkdir -p "$root"
+              assemble "$(view any)" "$root"
+              archive "$root" "$name"
+            fi
+          fi
+
+          if [ -d "$staging/rustdoc" ]; then
+            name="$NAME-$VERSION-rustdoc"
+            mkdir -p "$RUNNER_TEMP/archives"
+            cp -R "$staging/rustdoc" "$RUNNER_TEMP/archives/$name"
+            archive "$RUNNER_TEMP/archives/$name" "$name"
+          fi
+
+          # release-files are resolved in a view where python/ has the
+          # Python files of every platform.
+          everything="$(view all)"
+          set -f
+          patterns=($RELEASE_FILES)
+          set +f
+          for pattern in "${patterns[@]}"; do
+            matches=("$everything"/$pattern)
+            [ ${#matches[@]} -gt 0 ] || { echo "::error::$pattern matches nothing"; exit 1; }
+            cp -L "${matches[@]}" "$assets/"
+          done
+
+          files=("$assets"/*)
+          [ ${#files[@]} -gt 0 ] || { echo "::error::nothing to release; set package-layout or release-files"; exit 1; }
+          (cd "$assets" && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" .)
+          ls -l "$assets"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: ${{ runner.temp }}/assets
+          if-no-files-found: error
+      - name: Attach the files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$RUNNER_TEMP"/assets/* --clobber
+          else
+            gh release create "$TAG" "$RUNNER_TEMP"/assets/* --title "$TAG" --generate-notes --verify-tag
+          fi
+
+  publish-rust:
+    name: Publish to crates.io
+    needs: [plan, version, build-rust, build-rustdoc, build-python, build-android, build-docker]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.version.result == 'success' && inputs.publish-rust }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.rust-directory }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - uses: nercone-dev/workflows/actions/setup@main
+        with:
+          apt-packages: ${{ inputs.apt-packages }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.rust-directory }}
+          key: publish-rust
+      - name: cargo publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_API_TOKEN }}
+          PUBLISH_ARGS: ${{ inputs.rust-publish-args }}
+        run: |
+          set -uo pipefail
+          [ -n "$CARGO_REGISTRY_TOKEN" ] || { echo "::error::the secret CRATES_IO_API_TOKEN is not set"; exit 1; }
+          log="$(mktemp)"
+          if cargo publish --locked $RUST_FEATURES $PUBLISH_ARGS 2>&1 | tee "$log"; then
+            exit 0
+          fi
+          # A run for the same release may have published it already.
+          if grep -q "already exists on crates.io index" "$log"; then
+            echo "::notice::this version is already on crates.io"
+            exit 0
+          fi
+          exit 1
+
+  publish-python:
+    name: Publish to PyPI
+    needs: [plan, version, build-rust, build-rustdoc, build-python, build-android, build-docker]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.version.result == 'success' && inputs.publish-python }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: python-*
+          path: dist
+          merge-multiple: true
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - name: uv publish
+        env:
+          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "$UV_PUBLISH_TOKEN" ] || { echo "::error::the secret PYPI_API_TOKEN is not set"; exit 1; }
+          ls -l dist
+          # Files already on PyPI, from a run for the same release, are skipped.
+          uv publish --check-url https://pypi.org/simple/ dist/*
+
+  publish-docker:
+    name: Publish ${{ matrix.image }}
+    needs: [plan, version, build-docker]
+    if: ${{ !cancelled() && needs.build-docker.result == 'success' && inputs.publish-docker }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.images) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      REGISTRY: ${{ inputs.docker-registry || format('ghcr.io/{0}', github.repository_owner) }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: docker+${{ matrix.image }}+*
+          path: digests
+          merge-multiple: true
+      - name: Name the registry
+        id: registry
+        run: echo "host=${REGISTRY%%/*}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ${{ steps.registry.outputs.host }}
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Tag the image
+        working-directory: digests
+        env:
+          IMAGE: ${{ matrix.image }}
+          COMMIT: ${{ needs.version.outputs.commit }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          image="${REGISTRY,,}/$IMAGE"
+          sources=()
+          for digest in *; do
+            sources+=("$image@sha256:$digest")
+          done
+          tags=(-t "$image:latest" -t "$image:sha-${COMMIT::12}")
+          [ -z "$VERSION" ] || tags+=(-t "$image:$VERSION")
+          docker buildx imagetools create "${tags[@]}" "${sources[@]}"
+          docker buildx imagetools inspect "$image:latest"
+
+  bench:
+    name: Bench
+    needs: [plan, version, package, publish-rust, publish-python]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.version.result == 'success' && inputs.bench }}
+    uses: nercone-dev/workflows/.github/workflows/bench.yml@main
+    with:
+      ref: ${{ needs.version.outputs.commit }}
+      platforms: ${{ inputs.bench-platforms || inputs.platforms }}
+      experimental-platforms: ${{ inputs.bench-experimental-platforms }}
+      lfs: ${{ inputs.lfs }}
+      apt-packages: ${{ inputs.apt-packages }}
+      brew-packages: ${{ inputs.brew-packages }}
+      choco-packages: ${{ inputs.choco-packages }}
+      bench-rust: ${{ inputs.bench-rust }}
+      bench-python: ${{ inputs.bench-python }}
+      rust-directory: ${{ inputs.rust-directory }}
+      rust-features: ${{ inputs.rust-features }}
+      python-directory: ${{ inputs.python-directory }}
+      python-versions: ${{ inputs.python-versions }}
+      python-bench-command: ${{ inputs.python-bench-command }}
+      bench-args: ${{ inputs.bench-args }}
+      bench-env: ${{ inputs.bench-env }}
+      bench-script: ${{ inputs.bench-script }}
+      bench-timeout: ${{ inputs.bench-timeout }}

@@ -1,0 +1,624 @@
+name: Test
+
+# Every check a repository runs on its pushes and pull requests, and before a
+# release. Each job is off until its input of the same name is true, and the
+# inputs after it say what it runs on. docs/test.md lists them all.
+
+on:
+  workflow_call:
+    inputs:
+      # Where the jobs run.
+      platforms:
+        description: Platforms that must pass, separated by spaces (docs/platforms.md).
+        type: string
+        default: linux-x86_64
+      experimental-platforms:
+        description: Platforms that run but may fail without failing the workflow.
+        type: string
+        default: ""
+      lfs:
+        description: Check out Git LFS files.
+        type: boolean
+        default: false
+      apt-packages:
+        description: System packages for Ubuntu runners, separated by spaces.
+        type: string
+        default: ""
+      brew-packages:
+        description: System packages for macOS runners, separated by spaces.
+        type: string
+        default: ""
+      choco-packages:
+        description: System packages for Windows runners, separated by spaces.
+        type: string
+        default: ""
+
+      # Rust (test-rust, test-rustdoc, test-ffi, and test-python with python-native).
+      test-rust:
+        description: cargo fmt, cargo clippy and cargo test on every platform.
+        type: boolean
+        default: false
+      test-rustdoc:
+        description: cargo doc with warnings denied, on the first platform.
+        type: boolean
+        default: false
+      test-ffi:
+        description: Compile C sources against the crate's shared and static library, and run them.
+        type: boolean
+        default: false
+      rust-directory:
+        description: The directory of the Cargo workspace or package.
+        type: string
+        default: "."
+      rust-profile:
+        description: The Cargo profile to build and test with.
+        type: string
+        default: dev
+      rust-features:
+        description: Feature arguments given to every cargo command.
+        type: string
+        default: --all-features
+      rust-fmt:
+        description: Check formatting with cargo fmt in test-rust.
+        type: boolean
+        default: true
+      rust-clippy:
+        description: Run cargo clippy in test-rust.
+        type: boolean
+        default: true
+      rust-clippy-args:
+        description: Arguments after "--" of cargo clippy.
+        type: string
+        default: -D warnings
+      ffi-library:
+        description: The name of the library to link (soyokaze for libsoyokaze).
+        type: string
+        default: ""
+      ffi-sources:
+        description: C sources, each compiled into its own program, separated by spaces.
+        type: string
+        default: tests/ffi.c
+      ffi-include:
+        description: The directory of the C headers.
+        type: string
+        default: include
+
+      # Python.
+      test-python:
+        description: Check the lock file, build the package and run the tests, on every platform and Python version.
+        type: boolean
+        default: false
+      python-directory:
+        description: The directory of pyproject.toml.
+        type: string
+        default: "."
+      python-versions:
+        description: Python versions, separated by spaces.
+        type: string
+        default: "3.14"
+      python-build:
+        description: Check that the package builds (uv build). Off for a project that is not packaged.
+        type: boolean
+        default: true
+      python-native:
+        description: Build the Rust library (cargo build --lib) before the Python tests.
+        type: boolean
+        default: false
+      python-test-command:
+        description: The command that runs the tests, in python-directory. Empty runs none.
+        type: string
+        default: uv run pytest
+      openssl-versions:
+        description: >-
+          OpenSSL version lines (such as 3, 4 or 3.5) to test against, separated by spaces, each
+          installed from openssl-repository. Empty uses the runner's OpenSSL.
+        type: string
+        default: ""
+      openssl-repository:
+        description: The repository prebuilt OpenSSL is downloaded from.
+        type: string
+        default: nercone-rear/openssl
+      openssl-variable:
+        description: Extra environment variable that receives the OpenSSL library directory.
+        type: string
+        default: ""
+
+      # Go, Swift and JavaScript.
+      test-go:
+        description: gofmt, go vet and go test, on the first platform.
+        type: boolean
+        default: false
+      go-directory:
+        description: The directory of go.mod.
+        type: string
+        default: "."
+      test-swift:
+        description: swift test, on the first platform.
+        type: boolean
+        default: false
+      swift-directory:
+        description: The directory of Package.swift.
+        type: string
+        default: "."
+      test-js:
+        description: npm test, on the first platform, with every Node.js version.
+        type: boolean
+        default: false
+      js-directory:
+        description: The directory of package.json.
+        type: string
+        default: "."
+      node-versions:
+        description: Node.js versions, separated by spaces.
+        type: string
+        default: lts/*
+
+      # Android.
+      test-android:
+        description: Build and test the Android application with Gradle, on the first platform.
+        type: boolean
+        default: false
+      android-ndk:
+        description: The NDK version (required by test-android).
+        type: string
+        default: ""
+      android-java:
+        description: The Java version Gradle runs on.
+        type: string
+        default: "21"
+      android-rust-targets:
+        description: Rust targets the application's native code is built for, separated by spaces.
+        type: string
+        default: aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      android-test-tasks:
+        description: Gradle tasks and options of test-android.
+        type: string
+        default: :app:testDebugUnitTest :app:assembleRelease --stacktrace
+
+      # Docker.
+      test-docker:
+        description: Build every image on every Linux platform, without pushing it.
+        type: boolean
+        default: false
+      docker-images:
+        description: Images, one per line, "TARGET IMAGE" (the Dockerfile stage, then the image name).
+        type: string
+        default: ""
+      docker-build-args:
+        description: Build arguments, one per line, KEY=VALUE.
+        type: string
+        default: ""
+
+      # Dependencies.
+      test-osv:
+        description: Scan the dependencies with OSV-Scanner.
+        type: boolean
+        default: false
+      osv-args:
+        description: Arguments of osv-scanner, one per line.
+        type: string
+        default: |-
+          --recursive
+          ./
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  PROFILE: ${{ inputs.rust-profile }}
+  # Cargo writes the dev profile to target/debug and any other to its name.
+  PROFILE_DIR: ${{ inputs.rust-profile == 'dev' && 'debug' || inputs.rust-profile }}
+  RUST_FEATURES: ${{ inputs.rust-features }}
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      platforms: ${{ steps.plan.outputs.platforms }}
+      primary: ${{ steps.plan.outputs.primary }}
+      python: ${{ steps.plan.outputs.python }}
+      node: ${{ steps.plan.outputs.node }}
+      docker: ${{ steps.plan.outputs.docker }}
+      skip: ${{ steps.plan.outputs.skip }}
+    steps:
+      - id: plan
+        uses: nercone-dev/workflows/actions/plan@main
+        with:
+          platforms: ${{ inputs.platforms }}
+          experimental-platforms: ${{ inputs.experimental-platforms }}
+          python-versions: ${{ inputs.python-versions }}
+          node-versions: ${{ inputs.node-versions }}
+          openssl-versions: ${{ inputs.openssl-versions }}
+          docker-images: ${{ inputs.docker-images }}
+
+  test-rust:
+    name: Rust (${{ matrix.platform }})
+    needs: plan
+    if: inputs.test-rust && needs.plan.outputs.skip != 'true'
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.experimental }}
+    # See .docs/design.md, "macOS runner queue".
+    concurrency:
+      group: ${{ matrix.runner == 'macos-latest' && 'runner-macos-latest' || format('{0}-{1}-{2}-{3}', github.run_id, github.job, strategy.job-index, inputs.rust-directory) }}
+      queue: max
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.platforms) }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.rust-directory }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A tag by name: release.yml moves a release tag onto its version
+          # commit, and checkout fails on a tag that has moved since the run
+          # started (a second trigger of the same release, or a re-run).
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - uses: nercone-dev/workflows/actions/setup@main
+        with:
+          apt-packages: ${{ inputs.apt-packages }}
+          brew-packages: ${{ inputs.brew-packages }}
+          choco-packages: ${{ inputs.choco-packages }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.rust-directory }}
+          key: test-rust-${{ matrix.platform }}
+      - name: cargo fmt
+        if: inputs.rust-fmt
+        run: cargo fmt --all --check
+      - name: cargo clippy
+        if: inputs.rust-clippy
+        env:
+          CLIPPY_ARGS: ${{ inputs.rust-clippy-args }}
+        # Word splitting of the argument lists is intended.
+        run: cargo clippy --workspace --all-targets --locked --profile "$PROFILE" $RUST_FEATURES -- $CLIPPY_ARGS
+      - name: cargo test
+        run: cargo test --workspace --locked --profile "$PROFILE" $RUST_FEATURES
+
+  test-rustdoc:
+    name: Rustdoc
+    needs: plan
+    if: inputs.test-rustdoc && needs.plan.outputs.skip != 'true'
+    runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.rust-directory }}
+    env:
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A tag by name: release.yml moves a release tag onto its version
+          # commit, and checkout fails on a tag that has moved since the run
+          # started (a second trigger of the same release, or a re-run).
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - uses: nercone-dev/workflows/actions/setup@main
+        with:
+          apt-packages: ${{ inputs.apt-packages }}
+          brew-packages: ${{ inputs.brew-packages }}
+          choco-packages: ${{ inputs.choco-packages }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.rust-directory }}
+          key: test-rustdoc
+      - name: cargo doc
+        run: cargo doc --workspace --no-deps --locked --profile "$PROFILE" $RUST_FEATURES
+
+  test-ffi:
+    name: FFI (${{ matrix.platform }})
+    needs: plan
+    if: inputs.test-ffi && needs.plan.outputs.skip != 'true'
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.experimental }}
+    # See .docs/design.md, "macOS runner queue".
+    concurrency:
+      group: ${{ matrix.runner == 'macos-latest' && 'runner-macos-latest' || format('{0}-{1}-{2}-{3}', github.run_id, github.job, strategy.job-index, inputs.rust-directory) }}
+      queue: max
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.platforms) }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.rust-directory }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A tag by name: release.yml moves a release tag onto its version
+          # commit, and checkout fails on a tag that has moved since the run
+          # started (a second trigger of the same release, or a re-run).
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - uses: nercone-dev/workflows/actions/setup@main
+        with:
+          apt-packages: ${{ inputs.apt-packages }}
+          brew-packages: ${{ inputs.brew-packages }}
+          choco-packages: ${{ inputs.choco-packages }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.rust-directory }}
+          key: test-ffi-${{ matrix.platform }}
+      - name: Build the library
+        run: cargo build --lib --locked --profile "$PROFILE" $RUST_FEATURES
+      - name: Compile and run the C sources
+        env:
+          CARGO_TERM_COLOR: never
+          LIBRARY: ${{ inputs.ffi-library }}
+          SOURCES: ${{ inputs.ffi-sources }}
+          INCLUDE: ${{ inputs.ffi-include }}
+          OS: ${{ matrix.os }}
+        run: |
+          set -euo pipefail
+          [ -n "$LIBRARY" ] || { echo "::error::test-ffi needs ffi-library"; exit 1; }
+          case "$OS" in
+            linux) path=LD_LIBRARY_PATH ;;
+            macos) path=DYLD_LIBRARY_PATH ;;
+            *) echo "::error::test-ffi runs on linux and macos only"; exit 1 ;;
+          esac
+          target="$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory)/$PROFILE_DIR"
+
+          # The libraries a static link needs besides the crate. A link
+          # without them fails obscurely, so none reported is an error.
+          libs=$(cargo rustc --lib --locked --profile "$PROFILE" $RUST_FEATURES --crate-type staticlib -- --print native-static-libs 2>&1 \
+            | sed -n 's/^note: native-static-libs: //p' | tail -n 1)
+          [ -n "$libs" ] || { echo "::error::rustc reported no native static libraries"; exit 1; }
+          echo "native static libraries: $libs"
+
+          for source in $SOURCES; do
+            name="$(basename "$source" .c)"
+            echo "::group::$source against the shared library"
+            cc -std=c11 -Wall -Wextra -I"$INCLUDE" "$source" -L"$target" -l"$LIBRARY" -o "$RUNNER_TEMP/$name-shared"
+            env "$path=$target" "$RUNNER_TEMP/$name-shared"
+            echo "::endgroup::"
+            echo "::group::$source against the static library"
+            cc -std=c11 -Wall -Wextra -I"$INCLUDE" "$source" "$target/lib$LIBRARY.a" $libs -o "$RUNNER_TEMP/$name-static"
+            "$RUNNER_TEMP/$name-static"
+            echo "::endgroup::"
+          done
+
+  test-python:
+    name: Python ${{ matrix.python }}${{ matrix.openssl != '' && format(', OpenSSL {0}', matrix.openssl) || '' }} (${{ matrix.platform }})
+    needs: plan
+    if: inputs.test-python && needs.plan.outputs.skip != 'true'
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.experimental }}
+    # See .docs/design.md, "macOS runner queue".
+    concurrency:
+      group: ${{ matrix.runner == 'macos-latest' && 'runner-macos-latest' || format('{0}-{1}-{2}-{3}', github.run_id, github.job, strategy.job-index, inputs.python-directory) }}
+      queue: max
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.python) }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.python-directory }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A tag by name: release.yml moves a release tag onto its version
+          # commit, and checkout fails on a tag that has moved since the run
+          # started (a second trigger of the same release, or a re-run).
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - uses: nercone-dev/workflows/actions/setup@main
+        with:
+          apt-packages: ${{ inputs.apt-packages }}
+          brew-packages: ${{ inputs.brew-packages }}
+          choco-packages: ${{ inputs.choco-packages }}
+      - if: inputs.python-native
+        uses: dtolnay/rust-toolchain@stable
+      - if: inputs.python-native
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.rust-directory }}
+          key: test-python-${{ matrix.platform }}
+      - name: Build the Rust library
+        if: inputs.python-native
+        working-directory: ${{ inputs.rust-directory }}
+        run: cargo build --lib --locked --profile "$PROFILE" $RUST_FEATURES
+      - if: matrix.openssl != ''
+        uses: nercone-dev/workflows/actions/openssl@main
+        with:
+          version: ${{ matrix.openssl }}
+          repository: ${{ inputs.openssl-repository }}
+          variable: ${{ inputs.openssl-variable }}
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Check the lock file
+        run: if [ -f uv.lock ]; then uv lock --check; else echo "no uv.lock"; fi
+      - name: Build the package
+        if: inputs.python-build
+        run: uv build
+      - name: Run the tests
+        if: inputs.python-test-command != ''
+        run: ${{ inputs.python-test-command }}
+
+  test-go:
+    name: Go
+    needs: plan
+    if: inputs.test-go && needs.plan.outputs.skip != 'true'
+    runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.go-directory }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A tag by name: release.yml moves a release tag onto its version
+          # commit, and checkout fails on a tag that has moved since the run
+          # started (a second trigger of the same release, or a re-run).
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: ${{ inputs.go-directory }}/go.mod
+          cache: false
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          [ -z "$unformatted" ] || { echo "::error::not formatted with gofmt:"; echo "$unformatted"; exit 1; }
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test ./...
+
+  test-swift:
+    name: Swift
+    needs: plan
+    if: inputs.test-swift && needs.plan.outputs.skip != 'true'
+    runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.swift-directory }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A tag by name: release.yml moves a release tag onto its version
+          # commit, and checkout fails on a tag that has moved since the run
+          # started (a second trigger of the same release, or a re-run).
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - name: swift test
+        run: swift test
+
+  test-js:
+    name: JavaScript (Node.js ${{ matrix.node }})
+    needs: plan
+    if: inputs.test-js && needs.plan.outputs.skip != 'true'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.node) }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.js-directory }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A tag by name: release.yml moves a release tag onto its version
+          # commit, and checkout fails on a tag that has moved since the run
+          # started (a second trigger of the same release, or a re-run).
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - name: npm ci
+        if: hashFiles(format('{0}/package-lock.json', inputs.js-directory)) != ''
+        run: npm ci
+      - name: npm test
+        run: npm test
+
+  test-android:
+    name: Android
+    needs: plan
+    if: inputs.test-android && needs.plan.outputs.skip != 'true'
+    runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the inputs
+        env:
+          NDK: ${{ inputs.android-ndk }}
+        run: '[ -n "$NDK" ] || { echo "::error::test-android needs android-ndk"; exit 1; }'
+      - uses: actions/checkout@v7
+        with:
+          # A tag by name: release.yml moves a release tag onto its version
+          # commit, and checkout fails on a tag that has moved since the run
+          # started (a second trigger of the same release, or a re-run).
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.android-java }}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Add the Rust targets
+        env:
+          TARGETS: ${{ inputs.android-rust-targets }}
+        run: rustup target add $TARGETS
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: test-android
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools ndk;${{ inputs.android-ndk }}
+      - uses: gradle/actions/setup-gradle@v6
+      - uses: nercone-dev/workflows/actions/gradle@main
+        with:
+          tasks: ${{ inputs.android-test-tasks }}
+
+  test-docker:
+    name: Docker ${{ matrix.image }} (${{ matrix.platform }})
+    needs: plan
+    if: inputs.test-docker && needs.plan.outputs.skip != 'true'
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.docker) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A tag by name: release.yml moves a release tag onto its version
+          # commit, and checkout fails on a tag that has moved since the run
+          # started (a second trigger of the same release, or a re-run).
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          platforms: linux/${{ matrix.docker }}
+          pull: true
+          push: false
+          build-args: ${{ inputs.docker-build-args }}
+          cache-from: type=gha,scope=${{ matrix.target }}-${{ matrix.docker }}
+
+  test-osv:
+    name: OSV-Scanner
+    needs: plan
+    if: inputs.test-osv && needs.plan.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A tag by name: release.yml moves a release tag onto its version
+          # commit, and checkout fails on a tag that has moved since the run
+          # started (a second trigger of the same release, or a re-run).
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - uses: google/osv-scanner-action/osv-scanner-action@v2.7.1
+        with:
+          scan-args: ${{ inputs.osv-args }}

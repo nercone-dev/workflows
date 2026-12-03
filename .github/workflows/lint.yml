@@ -1,0 +1,32 @@
+name: Lint
+
+# Checks the workflows and actions of this repository with actionlint. Every
+# repository of nercone uses them at @main, so a mistake here breaks them all.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # actionlint does not know concurrency.queue yet (.docs/design.md,
+      # "macOS runner queue"); shellcheck's notes on word splitting are about
+      # lists that are split on purpose.
+      - name: actionlint
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color \
+            -ignore 'unexpected key "queue" for "concurrency" section' \
+            -ignore 'SC2086:' -ignore 'SC2206:'

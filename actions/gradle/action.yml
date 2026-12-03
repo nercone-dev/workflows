@@ -1,0 +1,46 @@
+name: Gradle
+description: >-
+  Runs the Gradle wrapper, and runs it again when it failed only because a
+  dependency repository could not be reached.
+
+inputs:
+  tasks:
+    description: Tasks and options for ./gradlew, separated by spaces.
+    required: true
+  attempts:
+    description: How many times Gradle runs at most.
+    default: "3"
+
+runs:
+  using: composite
+  steps:
+    - name: Run Gradle
+      shell: bash
+      env:
+        TASKS: ${{ inputs.tasks }}
+        ATTEMPTS: ${{ inputs.attempts }}
+      run: |
+        set -uo pipefail
+        # On a runner with an empty Gradle home, a plugin that other jobs of
+        # the same run had just downloaded once "could not be resolved". A
+        # build or test failure is not retried; it fails at once. Gradle's
+        # message does not tell a missing artifact from an unreachable
+        # repository, so a dependency that is really missing fails after the
+        # last attempt, a few minutes later.
+        log="$(mktemp)"
+        for attempt in $(seq 1 "$ATTEMPTS"); do
+          # Word splitting of TASKS is intended: it is a list of arguments.
+          if ./gradlew $TASKS 2>&1 | tee "$log"; then
+            exit 0
+          fi
+          if ! grep -qE "could not resolve plugin artifact|Could not resolve [^ ]+:[^ ]+|Could not (GET|HEAD) '|Received status code (408|429|5[0-9][0-9])|Connection reset|Read timed out|Connect timed out|Remote host terminated the handshake" "$log"; then
+            exit 1
+          fi
+          if [ "$attempt" -lt "$ATTEMPTS" ]; then
+            wait=$((attempt * 60))
+            echo "::warning::Gradle could not reach a dependency repository (attempt $attempt of $ATTEMPTS); trying again in $wait s"
+            sleep "$wait"
+          fi
+        done
+        echo "::error::Gradle could not reach a dependency repository in $ATTEMPTS attempts"
+        exit 1
