@@ -21,6 +21,33 @@ On every platform, in `rust-directory`: `cargo fmt --all --check`, then
 | `rust-clippy` | `true` | `false` skips `cargo clippy` |
 | `rust-clippy-args` | `-D warnings` | After `--` |
 
+## test-rust-features
+
+On the first platform, in `rust-directory`, once for every line of `rust-feature-sets`,
+one after another: `cargo check --workspace --lib --locked`, then (unless `rust-clippy`
+is `false`) `cargo clippy --workspace --all-targets --locked -- <rust-clippy-args>`, then
+`cargo test --workspace --locked`, each with `--profile <rust-profile>` and the line's
+arguments instead of `rust-features`.
+
+`test-rust` builds with one set of features (by default all of them), where a `#[cfg]`
+that is wrong for a smaller build never shows. The library is checked alone first
+because dev-dependencies are unified into every test build and can turn on a feature of
+a dependency that the library forgot to ask for. Targets that need features a set
+leaves out should declare `required-features` in `Cargo.toml`, so they are skipped
+rather than failing.
+
+| Input | Default | |
+|---|---|---|
+| `rust-feature-sets` | | One set of feature arguments per line (required); blank lines are ignored |
+
+```yaml
+      test-rust-features: true
+      rust-feature-sets: |
+        --no-default-features
+        --no-default-features --features tls
+        --no-default-features --features full
+```
+
 ## test-rustdoc
 
 `cargo doc --workspace --no-deps --locked` with `RUSTDOCFLAGS=-D warnings`, on the first
@@ -91,6 +118,47 @@ image name. `docker-build-args` has one `KEY=VALUE` per line.
 
 OSV-Scanner over the repository; `osv-args` (one argument per line, default
 `--recursive ./`) are its arguments.
+
+## test-deny
+
+[cargo-deny](https://github.com/EmbarkStudios/cargo-deny) over the Cargo workspace or
+package in `rust-directory`: `cargo deny <deny-args> check`, through
+`EmbarkStudios/cargo-deny-action@v2` on the stable toolchain. It reads RustSec's
+advisories (vulnerable, unsound and unmaintained crates) and checks licenses, banned
+crates and the sources of every dependency, as the repository's `deny.toml` says. The
+job fails without `deny.toml` in `rust-directory`: without one cargo-deny allows no
+license, so every dependency would fail.
+
+| Input | Default | |
+|---|---|---|
+| `deny-args` | `--all-features --locked` | Before `check`; `--all-features` checks optional dependencies too |
+
+A `deny.toml` to start from; list in `allow` the licenses the graph really uses
+(`cargo deny check licenses` names the rest), and ignore an advisory only by its ID,
+with the reason beside it:
+
+```toml
+[graph]
+all-features = true
+
+[advisories]
+ignore = []
+
+[licenses]
+allow = ["MIT", "Apache-2.0"]
+confidence-threshold = 0.9
+# Crates of the workspace that are not published need no license.
+private = { ignore = true }
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+```
 
 ## Several projects in one repository
 

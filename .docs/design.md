@@ -25,6 +25,37 @@ Several projects in one repository (fwid's Python package and its Lython port) c
 `test.yml` once each, rather than `test.yml` taking a list of projects, so each call keeps
 the simple inputs.
 
+## cargo-deny, feature sets and fuzzing
+
+These began in soyokaze and moved here once they were needed elsewhere; they suit any
+Rust project.
+
+**cargo-deny** (`test-deny`) rather than cargo-audit: `test-osv` already reports known
+vulnerabilities from lock files, so a second advisory-only scanner would add little.
+cargo-deny also reads RustSec's unsound and unmaintained notices, and checks licenses
+and sources, which nothing else here does. The policy is the repository's `deny.toml`,
+not an input: which licenses a project may ship under, and which advisories it has read
+and found not to apply, differ by project and need their reasons written beside them.
+The action's image has its own toolchain, which can be older than an edition needs, so it
+is told to use stable. *Set aside:* a shared `deny.toml` in this repository, which would
+make one project's exception every project's.
+
+**Feature sets** (`test-rust-features`) run one after another in one job on the first
+platform, not as a matrix. The sets share most of their dependencies, so one job builds
+them once (a native dependency such as BoringSSL takes minutes) and holds one runner;
+features select code, not platform behaviour, and `test-rust` already covers every
+platform with its own features. The sets are listed, not generated (cargo-hack's
+`--feature-powerset`): the number of combinations grows quickly, and a project knows
+which ones a user can meet.
+
+**Fuzzing** (`fuzz.yml`) is a workflow of its own, for a schedule and for manual runs,
+not a job of `test.yml`: a fuzz run explores new inputs, so it would fail a pull request
+over a bug the pull request did not bring, and it needs minutes per target to find
+anything. One job per target keeps the run short and names the target that failed. The
+targets are read from the fuzz crate with `cargo metadata` unless listed, so a new
+target is fuzzed without changing the caller. It runs on Linux x86_64 only: what it finds
+is in the code, not the platform, and those runners are the cheapest and most plentiful.
+
 ## Callers use @main
 
 Every repository calls `@main`, so a fix here reaches all of them at once; that is what

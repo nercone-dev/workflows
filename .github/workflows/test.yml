@@ -70,6 +70,16 @@ on:
         description: Arguments after "--" of cargo clippy.
         type: string
         default: -D warnings
+      test-rust-features:
+        description: cargo check, cargo clippy and cargo test once per feature set of rust-feature-sets, on the first platform.
+        type: boolean
+        default: false
+      rust-feature-sets:
+        description: >-
+          Feature arguments, one set per line, each used instead of rust-features
+          (such as "--no-default-features --features tls").
+        type: string
+        default: ""
       ffi-library:
         description: The name of the library to link (soyokaze for libsoyokaze).
         type: string
@@ -200,6 +210,14 @@ on:
         default: |-
           --recursive
           ./
+      test-deny:
+        description: cargo deny check in rust-directory, configured by the repository's deny.toml.
+        type: boolean
+        default: false
+      deny-args:
+        description: Arguments of cargo deny before "check", separated by spaces.
+        type: string
+        default: --all-features --locked
 
 env:
   CARGO_TERM_COLOR: always
@@ -281,6 +299,60 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked --profile "$PROFILE" $RUST_FEATURES -- $CLIPPY_ARGS
       - name: cargo test
         run: cargo test --workspace --locked --profile "$PROFILE" $RUST_FEATURES
+
+  test-rust-features:
+    name: Rust features
+    needs: plan
+    if: inputs.test-rust-features && needs.plan.outputs.skip != 'true'
+    runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.rust-directory }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A tag by name: release.yml moves a release tag onto its version
+          # commit, and checkout fails on a tag that has moved since the run
+          # started (a second trigger of the same release, or a re-run).
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - uses: nercone-dev/workflows/actions/setup@main
+        with:
+          apt-packages: ${{ inputs.apt-packages }}
+          brew-packages: ${{ inputs.brew-packages }}
+          choco-packages: ${{ inputs.choco-packages }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.rust-directory }}
+          key: test-rust-features
+      # One job for every set, one after another: the sets share the build of
+      # the dependencies they have in common (.docs/design.md, "Feature sets").
+      - name: Every feature set
+        env:
+          SETS: ${{ inputs.rust-feature-sets }}
+          CLIPPY: ${{ inputs.rust-clippy }}
+          CLIPPY_ARGS: ${{ inputs.rust-clippy-args }}
+        run: |
+          set -euo pipefail
+          [ -n "$(printf '%s' "$SETS" | tr -d '[:space:]')" ] || { echo "::error::test-rust-features needs rust-feature-sets"; exit 1; }
+          while IFS= read -r set; do
+            [ -n "$(printf '%s' "$set" | tr -d '[:space:]')" ] || continue
+            echo "::group::$set"
+            # The library alone first: dev-dependencies are unified into every
+            # test build and can turn on a dependency's feature the library
+            # forgot to ask for.
+            cargo check --workspace --lib --locked --profile "$PROFILE" $set
+            if [ "$CLIPPY" = true ]; then
+              cargo clippy --workspace --all-targets --locked --profile "$PROFILE" $set -- $CLIPPY_ARGS
+            fi
+            cargo test --workspace --locked --profile "$PROFILE" $set
+            echo "::endgroup::"
+          done <<< "$SETS"
 
   test-rustdoc:
     name: Rustdoc
@@ -622,3 +694,32 @@ jobs:
       - uses: google/osv-scanner-action/osv-scanner-action@v2.7.1
         with:
           scan-args: ${{ inputs.osv-args }}
+
+  test-deny:
+    name: cargo-deny
+    needs: plan
+    if: inputs.test-deny && needs.plan.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A tag by name: release.yml moves a release tag onto its version
+          # commit, and checkout fails on a tag that has moved since the run
+          # started (a second trigger of the same release, or a re-run).
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - name: Check for deny.toml
+        env:
+          DIRECTORY: ${{ inputs.rust-directory }}
+        # Without it cargo-deny allows no license at all and fails with a
+        # report about every dependency, which hides the real cause.
+        run: '[ -f "$DIRECTORY/deny.toml" ] || { echo "::error::test-deny needs $DIRECTORY/deny.toml"; exit 1; }'
+      # The image's own toolchain can be older than a crate's edition needs,
+      # so it is told to use stable.
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          rust-version: stable
+          manifest-path: ${{ inputs.rust-directory }}/Cargo.toml
+          arguments: ${{ inputs.deny-args }}
+          command: check

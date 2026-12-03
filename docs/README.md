@@ -7,6 +7,7 @@ A repository calls the shared workflows from its own `.github/workflows/`:
 | `test.yml` | push to `main`, pull requests, `workflow_dispatch`, `workflow_call` | `test.yml` (and any job of its own, such as a conformance suite) |
 | `release.yml` | a pushed `v*` tag and a published release (or, for Docker images, pushes to `main` and a schedule) | its own `test.yml`, then `release.yml` |
 | `bench.yml` | `workflow_dispatch` (only where there are benchmarks) | `bench.yml` |
+| `fuzz.yml` | a weekly `schedule` and `workflow_dispatch` (only where there is a cargo-fuzz crate) | `fuzz.yml` |
 
 Always call `@main`:
 
@@ -24,6 +25,7 @@ The pages:
 - [test.md](test.md): `test.yml`.
 - [release.md](release.md): `release.yml`, the secrets, and how a release runs.
 - [bench.md](bench.md): `bench.yml`.
+- [fuzz.md](fuzz.md): `fuzz.yml`.
 - [layout.md](layout.md): the layout the repositories share.
 
 ## Common inputs

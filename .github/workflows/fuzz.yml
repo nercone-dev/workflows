@@ -1,0 +1,109 @@
+name: Fuzz
+
+# A short cargo-fuzz run of every target of a fuzz crate, one job per target,
+# on Linux x86_64. Meant for a schedule and for manual runs, not for pushes:
+# a fuzz run looks for new inputs, so it would fail a pull request over a bug
+# the pull request did not bring (.docs/design.md, "Fuzzing"). docs/fuzz.md
+# lists the inputs.
+
+on:
+  workflow_call:
+    inputs:
+      lfs:
+        description: Check out Git LFS files.
+        type: boolean
+        default: false
+      apt-packages:
+        description: System packages for the Ubuntu runner, separated by spaces.
+        type: string
+        default: ""
+      fuzz-directory:
+        description: The directory of the cargo-fuzz crate (its own Cargo.toml).
+        type: string
+        default: fuzz
+      fuzz-targets:
+        description: Targets to run, separated by spaces. Empty runs every binary target of the fuzz crate.
+        type: string
+        default: ""
+      fuzz-seconds:
+        description: Seconds each target is fuzzed for.
+        type: number
+        default: 120
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.targets.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - id: targets
+        name: List the targets
+        working-directory: ${{ inputs.fuzz-directory }}
+        env:
+          TARGETS: ${{ inputs.fuzz-targets }}
+        run: |
+          set -euo pipefail
+          # The names the fuzz crate declares; a requested target that is not
+          # one of them is an error here rather than a failed job later.
+          known="$(cargo metadata --no-deps --format-version 1 \
+            | jq -c '[.packages[].targets[] | select(.kind | index("bin")) | .name]')"
+          if [ -z "$(printf '%s' "$TARGETS" | tr -d '[:space:]')" ]; then
+            targets="$known"
+          else
+            targets="$(printf '%s\n' $TARGETS | jq -R . | jq -cs .)"
+            unknown="$(jq -nc --argjson want "$targets" --argjson known "$known" '$want - $known')"
+            [ "$unknown" = "[]" ] || { echo "::error::unknown fuzz targets: $unknown"; exit 1; }
+          fi
+          [ "$targets" != "[]" ] || { echo "::error::no fuzz targets in $PWD"; exit 1; }
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+
+  fuzz:
+    name: cargo-fuzz (${{ matrix.target }})
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.fuzz-directory }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - uses: nercone-dev/workflows/actions/setup@main
+        with:
+          apt-packages: ${{ inputs.apt-packages }}
+      # cargo-fuzz needs the nightly toolchain for the sanitizer flags.
+      - uses: dtolnay/rust-toolchain@nightly
+      # Also keeps ~/.cargo/bin, so cargo-fuzz is built once, not every run.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.fuzz-directory }}
+          key: fuzz-${{ matrix.target }}
+      - name: Install cargo-fuzz
+        run: command -v cargo-fuzz || cargo install cargo-fuzz --locked
+      # Starts from the target's corpus directory, when the crate has one.
+      - name: Fuzz
+        env:
+          TARGET: ${{ matrix.target }}
+          SECONDS_PER_TARGET: ${{ inputs.fuzz-seconds }}
+        run: cargo fuzz run "$TARGET" -- -max_total_time="$SECONDS_PER_TARGET"
+      - name: Keep the crashing input
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: ${{ inputs.fuzz-directory }}/artifacts/${{ matrix.target }}
+          if-no-files-found: ignore
