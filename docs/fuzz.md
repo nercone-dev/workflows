@@ -41,5 +41,5 @@ jobs:
   fuzz:
     uses: nercone-dev/workflows/.github/workflows/fuzz.yml@main
     with:
-      fuzz-seconds: ${{ inputs.seconds || 120 }}
+      fuzz-seconds: ${{ inputs.seconds || '120' }}
 ```

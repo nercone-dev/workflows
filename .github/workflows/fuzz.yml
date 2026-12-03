@@ -27,8 +27,8 @@ on:
         default: ""
       fuzz-seconds:
         description: Seconds each target is fuzzed for.
-        type: number
-        default: 120
+        type: string
+        default: "120"
 
 env:
   CARGO_TERM_COLOR: always
