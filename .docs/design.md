@@ -149,6 +149,22 @@ includes the project directory, so the two calls do not wait on each other.
 
 actionlint does not know `queue` yet and reports it; that report is expected.
 
+## Bash globs
+
+The glob inputs of `release.yml` (`rust-artifacts`, `python-native-library`,
+`android-apk`, `package-layout`, `release-files`) are expanded by bash with `extglob` and
+`nullglob`, not `globstar`. On macOS runners `shell: bash` is `/bin/bash`, bash 3.2,
+which has no `globstar` (added in bash 4.0): `shopt -s globstar` fails there and stopped
+the macOS builds of soyokaze's v0.8.1 release, while Linux passed. `build-rust` and
+`build-python` run on every platform, and `build-rustdoc` and `build-android` on the
+primary one, which may be macOS. Every glob is expanded without `globstar`, including
+the Ubuntu-only `package`, so that one glob means the same on every job and runner.
+
+Installing a newer bash with Homebrew on macOS would have kept `globstar`, but it adds
+a download and a dependency on Homebrew to every macOS job for a feature no caller used.
+Steps that may run on macOS must keep to bash 3.2 (no `globstar`, `mapfile`,
+associative arrays or `${var,,}`).
+
 ## Gradle retries
 
 Gradle runs through `actions/gradle`, which runs it again (up to three times, a minute

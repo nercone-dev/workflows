@@ -110,7 +110,7 @@ every platform, in `rust-directory`, then keeps the files of `rust-artifacts`.
 | `rust-profile` | `release` | |
 | `rust-features` | `--all-features` | |
 | `rust-build-args` | | For example `--lib` |
-| `rust-artifacts` | | bash globs (extglob, globstar) relative to `rust-directory`; each must match a file. `target/release/libsoyokaze.@(so\|dylib)` matches the shared library of either OS |
+| `rust-artifacts` | | bash globs (extglob) relative to `rust-directory`; each must match a file. `target/release/libsoyokaze.@(so\|dylib)` matches the shared library of either OS |
 
 ## build-rustdoc
 
@@ -191,6 +191,10 @@ the repository's name.
 `release-files` are attached as they are, as globs in the staging directory, where
 `python/` has the Python files of every platform: `python/*` for a Python package,
 `android/*.apk` for an application. Every pattern must match something.
+
+Every glob input of this workflow is a bash glob with `extglob` (`@(so|dylib)`), but
+without `globstar`: macOS runners have bash 3.2, which does not support it, so `**`
+matches like `*`, within one directory. Name each directory level instead.
 
 A second run for the same release replaces the files it attaches.
 

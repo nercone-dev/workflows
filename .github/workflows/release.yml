@@ -89,7 +89,7 @@ on:
         default: ""
       rust-artifacts:
         description: >-
-          Files build-rust keeps, as bash globs (extglob and globstar)
+          Files build-rust keeps, as bash globs (extglob)
           relative to rust-directory, separated by spaces or lines. Each must
           match at least one file.
         type: string
@@ -468,7 +468,7 @@ jobs:
           ARTIFACTS: ${{ inputs.rust-artifacts }}
         run: |
           set -euo pipefail
-          shopt -s extglob globstar nullglob
+          shopt -s extglob nullglob
           [ -n "$ARTIFACTS" ] || { echo "::error::build-rust needs rust-artifacts"; exit 1; }
           mkdir -p "$RUNNER_TEMP/rust"
           set -f
@@ -579,7 +579,7 @@ jobs:
           DESTINATION: ${{ github.workspace }}/${{ inputs.python-directory }}/${{ inputs.python-native-destination }}
         run: |
           set -euo pipefail
-          shopt -s extglob globstar nullglob
+          shopt -s extglob nullglob
           cargo build --lib --locked --profile "$PROFILE" $RUST_FEATURES
           matches=($NATIVE)
           [ ${#matches[@]} -gt 0 ] || { echo "::error::$NATIVE matches nothing"; exit 1; }
@@ -655,7 +655,7 @@ jobs:
           UNSIGNED: ${{ inputs.android-unsigned }}
         run: |
           set -euo pipefail
-          shopt -s extglob globstar nullglob
+          shopt -s extglob nullglob
           matches=($APK)
           [ ${#matches[@]} -eq 1 ] || { echo "::error::$APK matches ${#matches[@]} files, not one"; exit 1; }
           mkdir -p "$RUNNER_TEMP/android"
@@ -787,7 +787,7 @@ jobs:
           PER_PLATFORM: ${{ inputs.build-rust || (inputs.build-python && inputs.python-native-library != '') }}
         run: |
           set -euo pipefail
-          shopt -s extglob globstar nullglob
+          shopt -s extglob nullglob
           staging="$RUNNER_TEMP/staging"
           assets="$RUNNER_TEMP/assets"
           mkdir -p "$assets"
