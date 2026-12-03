@@ -251,8 +251,6 @@ on:
         required: false
       ANDROID_KEYSTORE_PASSWORD:
         required: false
-      ANDROID_KEY_ALIAS:
-        required: false
       ANDROID_KEY_PASSWORD:
         required: false
 
@@ -652,7 +650,7 @@ jobs:
           TAG: ${{ needs.plan.outputs.tag }}
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_ALIAS: ${{ vars.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           UNSIGNED: ${{ inputs.android-unsigned }}
         run: |

@@ -60,8 +60,10 @@ Pass the secrets the enabled jobs use; the names are the same in every repositor
 | `PYPI_API_TOKEN` | `publish-python` (a PyPI API token, best scoped to the project) |
 | `ANDROID_KEYSTORE_BASE64` | `build-android`: the keystore, base64 |
 | `ANDROID_KEYSTORE_PASSWORD` | `build-android` |
-| `ANDROID_KEY_ALIAS` | `build-android` |
 | `ANDROID_KEY_PASSWORD` | `build-android` |
+
+The key alias of the keystore is not a secret: set it as the repository (or organization)
+variable `ANDROID_KEY_ALIAS`, used by `build-android`, and do not pass it in `secrets`.
 
 PyPI's trusted publishing does not support publishing from a reusable workflow, so the
 registries are published to with API tokens (crates.io too, so that both work the same

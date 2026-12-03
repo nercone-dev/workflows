@@ -98,8 +98,9 @@ produce a code that does not grow.
 PyPI's trusted publishing does not support publishing from a reusable workflow, so the
 registries are published to with API tokens, crates.io too so both work alike. The names are
 the same everywhere: `PYPI_API_TOKEN`, `CRATES_IO_API_TOKEN`, `ANDROID_KEYSTORE_BASE64`,
-`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Callers pass
-them explicitly: `secrets: inherit` only works within one organization, and the callers
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`. The key alias is not secret, so it is
+read from the repository variable `ANDROID_KEY_ALIAS` (`vars`) instead; the called workflow
+sees the caller's variables. Callers pass the secrets explicitly: `secrets: inherit` only works within one organization, and the callers
 are in four. A secret that is not set reaches the workflow as an empty string, so a
 missing signing keystore fails the release (unless `android-unsigned` says otherwise)
 rather than publish an unsigned APK without anyone noticing.
