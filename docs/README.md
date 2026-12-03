@@ -70,7 +70,9 @@ on:
 
 Publishing a release in the web interface with a new tag sends both events; the run for
 the push sees the published release and does nothing, so only one run does the work.
-A published prerelease is skipped. See [release.md](release.md).
+A published prerelease is skipped. The caller asks `actions/release` first, in a `plan`
+job before its tests, so a run that is not needed does not run them; see
+[release.md](release.md).
 
 The `version` job moves the tag onto the commit that writes the version. Jobs check out a
 tag by its name, so a second run for the same release, or a re-run, works on the tag as it

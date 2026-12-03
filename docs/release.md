@@ -16,7 +16,16 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.release.tag_name || github.ref_name }}
   cancel-in-progress: false
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.release.outputs.skip }}
+    steps:
+      - id: release
+        uses: nercone-dev/workflows/actions/release@main
   test:
+    needs: plan
+    if: needs.plan.outputs.skip != 'true'
     uses: ./.github/workflows/test.yml
   release:
     needs: test
@@ -34,7 +43,11 @@ jobs:
       PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
 ```
 
-The jobs run in this order; a job whose input is `false` is skipped, and a failure stops
+The `plan` job of the caller decides before the tests whether this run is needed (see
+[README.md](README.md#release-triggers)): a run that another run handles, or a published
+prerelease, skips the tests and the release.
+
+The jobs of `release.yml` run in this order; a job whose input is `false` is skipped, and a failure stops
 everything after it:
 
 1. `version`

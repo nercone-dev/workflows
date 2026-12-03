@@ -56,6 +56,22 @@ and the release run does the work. A release created by a workflow with the run'
 sends no event (GitHub does not start workflows from such events), so the release
 `package` creates for a pushed tag does not start a second run.
 
+The caller asks the same question before its tests. `release.yml` alone was not enough:
+its plan runs after the caller's `test` job, so the run for the push ran the whole test
+suite before finding out that it had nothing to do (seen in nercone-dev/soyokaze, 0.8.1:
+both runs were created in the same second, and the push run waited in the caller's
+concurrency group until the release run finished). The question is the action
+`actions/release` (the tag, the version and `skip`), which the caller's `plan` job calls
+and `actions/plan` uses too, so `release.yml` still decides for itself when a caller does
+not ask. The run for the release is never skipped for a push, so the order in which the two
+start does not matter: a release event exists only once the release is published, so by
+the time the push run asks, the release is there. *Set aside:* leaving out the `push`
+trigger (a tag pushed from the command line would not release), leaving out the `release`
+trigger (a release made later from an existing tag would not release), and removing the
+caller's concurrency group (two runs that do the work would then overlap instead of
+queueing). The skipped run still queues in the group until the other run is finished,
+and then ends in seconds.
+
 Everything a release does is also safe to repeat, for a release published later from a
 tag that was already released: `version` changes nothing when the version is already
 written, `package` replaces its files, `publish-rust` treats "already exists" as done,

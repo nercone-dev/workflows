@@ -132,45 +132,6 @@ runs:
         } >> "$GITHUB_OUTPUT"
 
     - id: release
-      shell: bash
-      env:
-        GH_TOKEN: ${{ inputs.token }}
-        GH_REPO: ${{ github.repository }}
-        EVENT: ${{ github.event_name }}
-        REF_TYPE: ${{ github.ref_type }}
-        REF_NAME: ${{ github.ref_name }}
-        RELEASE_TAG: ${{ github.event.release.tag_name }}
-        PRERELEASE: ${{ github.event.release.prerelease }}
-      run: |
-        set -euo pipefail
-
-        tag=""
-        skip=false
-        if [ "$EVENT" = release ]; then
-          tag="$RELEASE_TAG"
-          # A prerelease is published for people to try; it is not released.
-          [ "$PRERELEASE" = true ] && skip=true
-        elif [ "$EVENT" = push ] && [ "$REF_TYPE" = tag ]; then
-          tag="$REF_NAME"
-          # Publishing a release in the web interface with a new tag sends a
-          # release event and a push event; the release run does the work.
-          if gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx false; then
-            echo "::notice::$tag already has a published release; the run for that release handles it"
-            skip=true
-          fi
-        fi
-
-        version=""
-        if [ -n "$tag" ]; then
-          version="${tag#v}"
-          if [ "$skip" = false ] && ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::$tag is not vMAJOR.MINOR.PATCH"
-            exit 1
-          fi
-        fi
-
-        {
-          echo "tag=$tag"
-          echo "version=$version"
-          echo "skip=$skip"
-        } >> "$GITHUB_OUTPUT"
+      uses: nercone-dev/workflows/actions/release@main
+      with:
+        token: ${{ inputs.token }}
