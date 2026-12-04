@@ -773,9 +773,10 @@ jobs:
         run: |
           set -euo pipefail
           config="$GITHUB_WORKSPACE/.codeql-config.yml"
-          : > "$config"
+          # An empty file is not a YAML document, and init refuses it.
+          echo '{}' > "$config"
           if [ -n "$(printf '%s' "$PATHS_IGNORE" | tr -d '[:space:]')" ]; then
-            echo "paths-ignore:" >> "$config"
+            echo "paths-ignore:" > "$config"
             while IFS= read -r path; do
               [ -n "$(printf '%s' "$path" | tr -d '[:space:]')" ] || continue
               # A JSON string is a YAML string, whatever characters the glob has.

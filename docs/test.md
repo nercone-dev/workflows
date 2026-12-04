@@ -175,6 +175,11 @@ GitHub Advanced Security. A caller that does not set `test-codeql` needs no chan
 | `codeql-build-mode` | `none` | For every language; `autobuild` and `manual` for a language that has to be built |
 | `codeql-paths-ignore` | | One glob per line, such as `tests`: not analyzed, and no alert is reported there |
 
+The build mode applies to every language of one call. `none` does not work for Go and
+Swift (CodeQL refuses it), and for Java and Kotlin it fails when the project needs its
+build to be understood (an Android application built by Gradle, for one). Leave such a
+language out, or call `test.yml` a second time for it with `autobuild` or `manual`.
+
 ```yaml
 permissions:
   contents: read
