@@ -13,6 +13,7 @@ uploaded as the artifact `fuzz-<target>`.
 | `fuzz-targets` | every binary target of the crate | Separated by spaces; a name the crate does not declare fails the run |
 | `fuzz-seconds` | `120` | Seconds each target is fuzzed for |
 | `lfs` | `false` | Check out Git LFS files |
+| `submodules` | `false` | Check out submodules: `true`, or `recursive` for nested ones |
 | `apt-packages` | | System packages the crate needs to build |
 
 Call it from a workflow of its own, not from `test.yml`: a fuzz run looks for new inputs,

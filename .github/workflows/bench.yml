@@ -26,6 +26,10 @@ on:
         description: Check out Git LFS files.
         type: boolean
         default: false
+      submodules:
+        description: Check out submodules ("true", or "recursive" for nested ones); actions/checkout's input.
+        type: string
+        default: "false"
       apt-packages:
         description: System packages for Ubuntu runners, separated by spaces.
         type: string
@@ -130,6 +134,7 @@ jobs:
         with:
           ref: ${{ inputs.ref || (startsWith(github.ref, 'refs/tags/') && github.ref) || '' }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - uses: nercone-dev/workflows/actions/setup@main
         with:
@@ -199,6 +204,7 @@ jobs:
         with:
           ref: ${{ inputs.ref || (startsWith(github.ref, 'refs/tags/') && github.ref) || '' }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - uses: nercone-dev/workflows/actions/setup@main
         with:

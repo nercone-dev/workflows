@@ -13,6 +13,10 @@ on:
         description: Check out Git LFS files.
         type: boolean
         default: false
+      submodules:
+        description: Check out submodules ("true", or "recursive" for nested ones); actions/checkout's input.
+        type: string
+        default: "false"
       apt-packages:
         description: System packages for the Ubuntu runner, separated by spaces.
         type: string
@@ -43,6 +47,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - id: targets
         name: List the targets
@@ -81,6 +86,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - uses: nercone-dev/workflows/actions/setup@main
         with:

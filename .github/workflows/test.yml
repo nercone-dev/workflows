@@ -20,6 +20,10 @@ on:
         description: Check out Git LFS files.
         type: boolean
         default: false
+      submodules:
+        description: Check out submodules ("true", or "recursive" for nested ones); actions/checkout's input.
+        type: string
+        default: "false"
       apt-packages:
         description: System packages for Ubuntu runners, separated by spaces.
         type: string
@@ -295,6 +299,7 @@ jobs:
           # started (a second trigger of the same release, or a re-run).
           ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - uses: nercone-dev/workflows/actions/setup@main
         with:
@@ -337,6 +342,7 @@ jobs:
           # started (a second trigger of the same release, or a re-run).
           ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - uses: nercone-dev/workflows/actions/setup@main
         with:
@@ -393,6 +399,7 @@ jobs:
           # started (a second trigger of the same release, or a re-run).
           ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - uses: nercone-dev/workflows/actions/setup@main
         with:
@@ -433,6 +440,7 @@ jobs:
           # started (a second trigger of the same release, or a re-run).
           ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - uses: nercone-dev/workflows/actions/setup@main
         with:
@@ -508,6 +516,7 @@ jobs:
           # started (a second trigger of the same release, or a re-run).
           ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - uses: nercone-dev/workflows/actions/setup@main
         with:
@@ -560,6 +569,7 @@ jobs:
           # started (a second trigger of the same release, or a re-run).
           ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
@@ -591,6 +601,7 @@ jobs:
           # started (a second trigger of the same release, or a re-run).
           ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - name: swift test
         run: swift test
@@ -616,6 +627,7 @@ jobs:
           # started (a second trigger of the same release, or a re-run).
           ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
@@ -646,6 +658,7 @@ jobs:
           # started (a second trigger of the same release, or a re-run).
           ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - uses: actions/setup-java@v6
         with:
@@ -685,6 +698,7 @@ jobs:
           # started (a second trigger of the same release, or a re-run).
           ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - uses: docker/setup-buildx-action@v4
       - uses: docker/build-push-action@v7
@@ -710,6 +724,7 @@ jobs:
           # started (a second trigger of the same release, or a re-run).
           ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - uses: google/osv-scanner-action/osv-scanner-action@v2.7.1
         with:
@@ -728,6 +743,7 @@ jobs:
           # started (a second trigger of the same release, or a re-run).
           ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - name: Check for deny.toml
         env:
@@ -764,6 +780,7 @@ jobs:
           # started (a second trigger of the same release, or a re-run).
           ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       # In the workspace: init refuses a configuration file outside of it. The
       # file lives only as long as this job's checkout.

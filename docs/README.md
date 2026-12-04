@@ -37,6 +37,7 @@ Every workflow takes these:
 | `platforms` | `linux-x86_64` | Platforms that must pass, separated by spaces ([platforms.md](platforms.md)). Jobs that run once use the first. |
 | `experimental-platforms` | | Platforms that run but may fail without failing the workflow |
 | `lfs` | `false` | Check out Git LFS files |
+| `submodules` | `false` | Check out submodules: `true`, or `recursive` for nested ones |
 | `apt-packages` | | System packages for Ubuntu runners |
 | `brew-packages` | | System packages for macOS runners |
 | `choco-packages` | | System packages for Windows runners (CMake, NASM, Strawberry Perl and LLVM are also put on `PATH`, and `LIBCLANG_PATH` is set for LLVM) |

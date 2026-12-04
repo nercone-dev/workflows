@@ -25,6 +25,10 @@ on:
         description: Check out Git LFS files.
         type: boolean
         default: false
+      submodules:
+        description: Check out submodules ("true", or "recursive" for nested ones); actions/checkout's input.
+        type: string
+        default: "false"
       apt-packages:
         description: System packages for Ubuntu runners, separated by spaces.
         type: string
@@ -331,6 +335,7 @@ jobs:
         with:
           ref: refs/tags/${{ needs.plan.outputs.tag }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         if: inputs.version
       - name: Write the version into the sources
@@ -448,6 +453,7 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.commit }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - uses: nercone-dev/workflows/actions/setup@main
         with:
@@ -500,6 +506,7 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.commit }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - uses: nercone-dev/workflows/actions/setup@main
         with:
@@ -551,6 +558,7 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.commit }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - name: Mark the workspace as a safe directory
         if: inputs.python-native-library != '' && matrix.container != ''
@@ -624,6 +632,7 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.commit }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - uses: actions/setup-java@v6
         with:
@@ -703,6 +712,7 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.commit }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - name: Name the image
         id: image
@@ -769,6 +779,7 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.commit }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
           path: repo
       - name: Install the archivers
@@ -938,6 +949,7 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.commit }}
           lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - uses: nercone-dev/workflows/actions/setup@main
         with:
@@ -1047,6 +1059,7 @@ jobs:
       platforms: ${{ inputs.bench-platforms || inputs.platforms }}
       experimental-platforms: ${{ inputs.bench-experimental-platforms }}
       lfs: ${{ inputs.lfs }}
+      submodules: ${{ inputs.submodules }}
       apt-packages: ${{ inputs.apt-packages }}
       brew-packages: ${{ inputs.brew-packages }}
       choco-packages: ${{ inputs.choco-packages }}
