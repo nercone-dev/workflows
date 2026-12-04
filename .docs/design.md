@@ -49,8 +49,8 @@ workflow when the run starts, even for a job that is off, so a `security-events:
 here would make every caller that has not granted it fail to start, among them callers
 in other organizations and private repositories without Advanced Security. As it is, a
 caller that does not turn the job on needs no change, and one that does grants the
-permission itself. The configuration is written from an input to a file in the job, not
-read from the caller's repository, so a caller needs no file for it. *Set aside:* a
+permission itself. The configuration is written from an input to a file in the job's
+workspace (`init` refuses one outside it), not read from the caller's repository, so a caller needs no file for it. *Set aside:* a
 language matrix with a build mode per language, which the callers so far do not need
 (every language they scan builds in `none` mode); a `codeql-build-mode` per language can
 be added when one does.

@@ -765,12 +765,14 @@ jobs:
           ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
           lfs: ${{ inputs.lfs }}
           persist-credentials: false
+      # In the workspace: init refuses a configuration file outside of it. The
+      # file lives only as long as this job's checkout.
       - name: Write the CodeQL configuration
         env:
           PATHS_IGNORE: ${{ inputs.codeql-paths-ignore }}
         run: |
           set -euo pipefail
-          config="$RUNNER_TEMP/codeql-config.yml"
+          config="$GITHUB_WORKSPACE/.codeql-config.yml"
           : > "$config"
           if [ -n "$(printf '%s' "$PATHS_IGNORE" | tr -d '[:space:]')" ]; then
             echo "paths-ignore:" >> "$config"
@@ -785,5 +787,5 @@ jobs:
         with:
           languages: ${{ inputs.codeql-languages }}
           build-mode: ${{ inputs.codeql-build-mode }}
-          config-file: ${{ runner.temp }}/codeql-config.yml
+          config-file: ${{ github.workspace }}/.codeql-config.yml
       - uses: github/codeql-action/analyze@v4
