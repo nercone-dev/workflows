@@ -160,6 +160,39 @@ unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 ```
 
+## test-codeql
+
+[CodeQL](https://codeql.github.com/) over the repository on `ubuntu-latest`: the alerts
+go to code scanning. It needs `codeql-languages`, and the caller must grant
+`security-events: write` (to the calling job, or to the workflow) and must turn the
+default setup off (Settings, Advanced Security, Code scanning), because GitHub refuses
+results from a workflow while the default setup is on. A private repository needs
+GitHub Advanced Security. A caller that does not set `test-codeql` needs no change.
+
+| Input | Default | |
+|---|---|---|
+| `codeql-languages` | | Separated by commas, such as `rust,python` |
+| `codeql-build-mode` | `none` | For every language; `autobuild` and `manual` for a language that has to be built |
+| `codeql-paths-ignore` | | One glob per line, such as `tests`: not analyzed, and no alert is reported there |
+
+```yaml
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  test:
+    uses: nercone-dev/workflows/.github/workflows/test.yml@main
+    with:
+      test-codeql: true
+      codeql-languages: rust,python
+      codeql-paths-ignore: |
+        tests
+```
+
+A call from a workflow that is itself called (a `release.yml` that calls the
+repository's `test.yml`) also needs the permission in the calling job.
+
 ## Several projects in one repository
 
 Call `test.yml` once per project, as separate jobs of the caller: for example one call for

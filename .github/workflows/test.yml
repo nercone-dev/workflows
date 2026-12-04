@@ -219,6 +219,26 @@ on:
         type: string
         default: --all-features --locked
 
+      # Code scanning.
+      test-codeql:
+        description: >-
+          Analyze the code with CodeQL and upload the alerts to code scanning. The caller must
+          grant security-events: write, and must not also have the default setup turned on.
+        type: boolean
+        default: false
+      codeql-languages:
+        description: CodeQL languages, separated by commas (such as "rust,python"). Required by test-codeql.
+        type: string
+        default: ""
+      codeql-build-mode:
+        description: The build mode of every language of codeql-languages (none, autobuild or manual).
+        type: string
+        default: none
+      codeql-paths-ignore:
+        description: Paths CodeQL does not analyze or report on, one glob per line (such as "tests").
+        type: string
+        default: ""
+
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
@@ -723,3 +743,47 @@ jobs:
           manifest-path: ${{ inputs.rust-directory }}/Cargo.toml
           arguments: ${{ inputs.deny-args }}
           command: check
+
+  test-codeql:
+    name: CodeQL
+    needs: plan
+    if: inputs.test-codeql && needs.plan.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    # No permissions of its own, on purpose. GitHub checks what a called job asks
+    # for even when the job is off, so a request here would fail every caller that
+    # does not grant it. A caller that turns this on grants security-events: write.
+    steps:
+      - name: Check the inputs
+        env:
+          LANGUAGES: ${{ inputs.codeql-languages }}
+        run: '[ -n "$LANGUAGES" ] || { echo "::error::test-codeql needs codeql-languages"; exit 1; }'
+      - uses: actions/checkout@v7
+        with:
+          # A tag by name: release.yml moves a release tag onto its version
+          # commit, and checkout fails on a tag that has moved since the run
+          # started (a second trigger of the same release, or a re-run).
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
+          lfs: ${{ inputs.lfs }}
+          persist-credentials: false
+      - name: Write the CodeQL configuration
+        env:
+          PATHS_IGNORE: ${{ inputs.codeql-paths-ignore }}
+        run: |
+          set -euo pipefail
+          config="$RUNNER_TEMP/codeql-config.yml"
+          : > "$config"
+          if [ -n "$(printf '%s' "$PATHS_IGNORE" | tr -d '[:space:]')" ]; then
+            echo "paths-ignore:" >> "$config"
+            while IFS= read -r path; do
+              [ -n "$(printf '%s' "$path" | tr -d '[:space:]')" ] || continue
+              # A JSON string is a YAML string, whatever characters the glob has.
+              printf '  - %s\n' "$(jq -Rn --arg path "$path" '$path')" >> "$config"
+            done <<< "$PATHS_IGNORE"
+          fi
+          cat "$config"
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ inputs.codeql-languages }}
+          build-mode: ${{ inputs.codeql-build-mode }}
+          config-file: ${{ runner.temp }}/codeql-config.yml
+      - uses: github/codeql-action/analyze@v4

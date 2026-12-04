@@ -40,6 +40,21 @@ The action's image has its own toolchain, which can be older than an edition nee
 is told to use stable. *Set aside:* a shared `deny.toml` in this repository, which would
 make one project's exception every project's.
 
+**CodeQL** (`test-codeql`) is a job here rather than GitHub's default setup because the
+default setup cannot exclude paths: test vectors and dummy credentials in `tests/` raised
+alerts (hard-coded cryptographic values, cleartext logging) that can only be dismissed
+one by one, and come back with every new test. A workflow takes `paths-ignore`. The job
+declares no `permissions`: GitHub checks the permissions of every job of a called
+workflow when the run starts, even for a job that is off, so a `security-events: write`
+here would make every caller that has not granted it fail to start, among them callers
+in other organizations and private repositories without Advanced Security. As it is, a
+caller that does not turn the job on needs no change, and one that does grants the
+permission itself. The configuration is written from an input to a file in the job, not
+read from the caller's repository, so a caller needs no file for it. *Set aside:* a
+language matrix with a build mode per language, which the callers so far do not need
+(every language they scan builds in `none` mode); a `codeql-build-mode` per language can
+be added when one does.
+
 **Feature sets** (`test-rust-features`) run one after another in one job on the first
 platform, not as a matrix. The sets share most of their dependencies, so one job builds
 them once (a native dependency such as BoringSSL takes minutes) and holds one runner;
