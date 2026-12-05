@@ -1,0 +1,39 @@
+name: Upload
+description: >-
+  Uploads the contents of a directory as an artifact, inside a directory named after
+  the artifact. A download with merge-multiple then puts every artifact in its own
+  directory, however many artifacts it downloads.
+
+inputs:
+  name:
+    description: The artifact's name, and the name of the directory its files are in.
+    required: true
+  path:
+    description: The directory whose contents are uploaded.
+    required: true
+  retention-days:
+    description: Days the artifact is kept; empty for the repository's default.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Put the files in a directory named after the artifact
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        SOURCE: ${{ inputs.path }}
+      run: |
+        set -euo pipefail
+        [ -d "$SOURCE" ] || { echo "::error::$SOURCE is not a directory"; exit 1; }
+        root="$RUNNER_TEMP/upload-$NAME"
+        rm -rf "$root"
+        mkdir -p "$root/$NAME"
+        # -L uploads what a link points to, as upload-artifact does with a link.
+        cp -RL "$SOURCE/." "$root/$NAME/"
+    - uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ runner.temp }}/upload-${{ inputs.name }}
+        retention-days: ${{ inputs.retention-days }}
+        if-no-files-found: error

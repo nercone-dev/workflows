@@ -486,11 +486,10 @@ jobs:
             cp -R "${matches[@]}" "$RUNNER_TEMP/rust/"
           done
           find "$RUNNER_TEMP/rust" -type f | sort
-      - uses: actions/upload-artifact@v7
+      - uses: nercone-dev/workflows/actions/upload@main
         with:
           name: rust-${{ matrix.platform }}
           path: ${{ runner.temp }}/rust
-          if-no-files-found: error
 
   build-rustdoc:
     name: Rustdoc
@@ -524,11 +523,10 @@ jobs:
           set -euo pipefail
           cargo doc --workspace --no-deps --locked --profile "$PROFILE" $RUST_FEATURES
           echo "directory=$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory)/doc" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7
+      - uses: nercone-dev/workflows/actions/upload@main
         with:
           name: rustdoc
           path: ${{ steps.doc.outputs.directory }}
-          if-no-files-found: error
 
   build-python:
     name: Python (${{ inputs.python-native-library != '' && matrix.platform || 'any' }})
@@ -609,11 +607,10 @@ jobs:
             uv build
           fi
           ls -l dist
-      - uses: actions/upload-artifact@v7
+      - uses: nercone-dev/workflows/actions/upload@main
         with:
           name: python-${{ inputs.python-native-library != '' && matrix.platform || 'any' }}
           path: ${{ inputs.python-directory }}/dist
-          if-no-files-found: error
 
   build-android:
     name: Android
@@ -686,11 +683,10 @@ jobs:
               --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASSWORD --out "$out" "${matches[0]}"
             "$apksigner" verify "$out"
           fi
-      - uses: actions/upload-artifact@v7
+      - uses: nercone-dev/workflows/actions/upload@main
         with:
           name: android
           path: ${{ runner.temp }}/android
-          if-no-files-found: error
 
   build-docker:
     name: Docker ${{ matrix.image }} (${{ matrix.platform }})
@@ -759,12 +755,11 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/digests"
           touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
-      - uses: actions/upload-artifact@v7
+      - uses: nercone-dev/workflows/actions/upload@main
         with:
           name: docker+${{ matrix.image }}+${{ matrix.docker }}
-          path: ${{ runner.temp }}/digests/*
+          path: ${{ runner.temp }}/digests
           retention-days: 1
-          if-no-files-found: error
 
   package:
     name: Package
@@ -784,9 +779,15 @@ jobs:
           path: repo
       - name: Install the archivers
         run: sudo apt-get update && sudo apt-get install -y p7zip-full xz-utils zip
+      # Every artifact holds a directory of its own name (actions/upload), so
+      # each lands in staging/NAME/. The pattern leaves out what package does
+      # not use: Docker digests, the caller's own artifacts and the package of
+      # an earlier attempt.
       - uses: actions/download-artifact@v8
         with:
+          pattern: "{rust-*,rustdoc,python-*,android}"
           path: ${{ runner.temp }}/staging
+          merge-multiple: true
       - name: Assemble the release files
         env:
           TAG: ${{ needs.plan.outputs.tag }}
@@ -998,9 +999,9 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "$UV_PUBLISH_TOKEN" ] || { echo "::error::the secret PYPI_API_TOKEN is not set"; exit 1; }
-          ls -l dist
+          ls -lR dist
           # Files already on PyPI, from a run for the same release, are skipped.
-          uv publish --check-url https://pypi.org/simple/ dist/*
+          uv publish --check-url https://pypi.org/simple/ dist/python-*/*
 
   publish-docker:
     name: Publish ${{ matrix.image }}
@@ -1041,8 +1042,8 @@ jobs:
           set -euo pipefail
           image="${REGISTRY,,}/$IMAGE"
           sources=()
-          for digest in *; do
-            sources+=("$image@sha256:$digest")
+          for file in docker+*/*; do
+            sources+=("$image@sha256:$(basename "$file")")
           done
           tags=(-t "$image:latest" -t "$image:sha-${COMMIT::12}")
           [ -z "$VERSION" ] || tags+=(-t "$image:$VERSION")

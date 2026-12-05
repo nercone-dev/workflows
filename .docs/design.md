@@ -211,6 +211,28 @@ a download and a dependency on Homebrew to every macOS job for a feature no call
 Steps that may run on macOS must keep to bash 3.2 (no `globstar`, `mapfile`,
 associative arrays or `${var,,}`).
 
+## Artifacts in a directory of their own name
+
+Every artifact of `release.yml` is uploaded through `actions/upload`, which puts its
+files in a directory named after the artifact, and every download uses `merge-multiple`.
+`package` relies on finding each build in `staging/NAME/` (`staging/python-any/`,
+`staging/rust-linux-x86_64/`). `actions/download-artifact` creates that directory only
+when it downloads more than one artifact: with exactly one, it extracts the artifact
+into `path` itself (`artifacts.length === 1` in its `src/download-artifact.ts`), although
+its log still says that a directory will be created. A pure Python package builds only
+`python-any`, so its files landed in `staging/` directly, `python/` was empty, and
+`release-files: python/*` stopped `package` in modern's v7.0.0 release, after PyPI had
+already received the files. With the name inside the artifact, the layout no longer
+depends on how many artifacts a run has. `package` downloads only the artifacts it
+assembles (`rust-*`, `rustdoc`, `python-*`, `android`): an artifact uploaded without
+`actions/upload`, such as one of the caller's own jobs or the `package` artifact of an
+earlier attempt of the run, would otherwise spread its files over `staging/`.
+*Set aside:* `gh run download`, which always creates a directory per artifact, because
+it needs `actions: read`, which every caller would have to grant (the shared workflows
+ask for no permissions of their own), and it does not check the artifact's digest as
+`download-artifact` does; and moving the files in `package` after the download, which
+would have to guess which artifact it got.
+
 ## Gradle retries
 
 Gradle runs through `actions/gradle`, which runs it again (up to three times, a minute
