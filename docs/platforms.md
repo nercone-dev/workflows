@@ -14,8 +14,8 @@ The `platforms` and `experimental-platforms` inputs take these names:
 An unknown name, a name listed twice, or an empty `platforms` stops the run in its
 `Plan` job. A name in both lists counts as required.
 
-Jobs that run once (`test-rustdoc`, `test-go`, `test-swift`, `test-js`, `test-android`,
-`build-rustdoc`, `build-android`, a pure Python `build-python`) run on the first name of
+Jobs that run once (`test-rust-docs`, `test-go`, `test-swift`, `test-js`, `test-android`,
+`build-rust-docs`, `build-android`, a pure Python `build-python`) run on the first name of
 `platforms`. Docker jobs run on the Linux names only.
 
 ## The macOS queue

@@ -112,7 +112,7 @@ jobs:
           python-versions: ${{ inputs.python-versions }}
 
   bench-rust:
-    name: Rust (${{ matrix.platform }})${{ matrix.experimental && ' [experimental]' || '' }}
+    name: Bench Rust (${{ matrix.platform }})${{ matrix.experimental && ' [experimental]' || '' }}
     needs: plan
     if: inputs.bench-rust
     runs-on: ${{ matrix.runner }}
@@ -182,7 +182,7 @@ jobs:
           if-no-files-found: ignore
 
   bench-python:
-    name: Python ${{ matrix.python }} (${{ matrix.platform }})${{ matrix.experimental && ' [experimental]' || '' }}
+    name: Bench Python ${{ matrix.python }} (${{ matrix.platform }})${{ matrix.experimental && ' [experimental]' || '' }}
     needs: plan
     if: inputs.bench-python
     runs-on: ${{ matrix.runner }}

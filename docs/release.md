@@ -51,7 +51,7 @@ The jobs of `release.yml` run in this order; a job whose input is `false` is ski
 everything after it:
 
 1. `version`
-2. `build-rust`, `build-rustdoc`, `build-python`, `build-android`, `build-docker`
+2. `build-rust`, `build-rust-docs`, `build-python`, `build-android`, `build-docker`
 3. `publish-rust`, `publish-python`, `publish-docker`
 4. `package`
 5. `bench`
@@ -112,7 +112,7 @@ every platform, in `rust-directory`, then keeps the files of `rust-artifacts`.
 | `rust-build-args` | | For example `--lib` |
 | `rust-artifacts` | | bash globs (extglob) relative to `rust-directory`; each must match a file. `target/release/libsoyokaze.@(so\|dylib)` matches the shared library of either OS |
 
-## build-rustdoc
+## build-rust-docs
 
 `cargo doc --workspace --no-deps --locked`, packaged as `NAME-VERSION-rustdoc` archives
 by `package`.

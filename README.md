@@ -6,12 +6,12 @@ callers that say which jobs it needs and where its sources are.
 
 | Workflow | Jobs |
 |---|---|
-| [`test.yml`](.github/workflows/test.yml) | `test-rust`, `test-rust-features`, `test-rustdoc`, `test-ffi`, `test-python`, `test-go`, `test-swift`, `test-js`, `test-android`, `test-docker`, `test-osv`, `test-deny`, `test-codeql` |
-| [`release.yml`](.github/workflows/release.yml) | `version`, `build-rust`, `build-rustdoc`, `build-python`, `build-android`, `build-docker`, `package`, `publish-rust`, `publish-python`, `publish-docker`, `bench` |
+| [`test.yml`](.github/workflows/test.yml) | `test-rust`, `test-rust-features`, `test-rust-docs`, `test-ffi`, `test-python`, `test-go`, `test-swift`, `test-js`, `test-android`, `test-docker`, `test-osv`, `test-rust-deny`, `test-codeql` |
+| [`release.yml`](.github/workflows/release.yml) | `version`, `build-rust`, `build-rust-docs`, `build-python`, `build-android`, `build-docker`, `package`, `publish-rust`, `publish-python`, `publish-docker`, `bench` |
 | [`bench.yml`](.github/workflows/bench.yml) | `bench-rust`, `bench-python` |
-| [`fuzz.yml`](.github/workflows/fuzz.yml) | `fuzz` (every target of a cargo-fuzz crate) |
+| [`fuzz.yml`](.github/workflows/fuzz.yml) | `fuzz-rust` (every target of a cargo-fuzz crate) |
 
-Every job is off until the input of the same name is `true` (`fuzz.yml` has one job, always on).
+Every job is off until the input of the same name is `true`.
 
 ```yaml
 # .github/workflows/test.yml of a Python package

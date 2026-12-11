@@ -30,7 +30,7 @@ the simple inputs.
 These began in soyokaze and moved here once they were needed elsewhere; they suit any
 Rust project.
 
-**cargo-deny** (`test-deny`) rather than cargo-audit: `test-osv` already reports known
+**cargo-deny** (`test-rust-deny`) rather than cargo-audit: `test-osv` already reports known
 vulnerabilities from lock files, so a second advisory-only scanner would add little.
 cargo-deny also reads RustSec's unsound and unmaintained notices, and checks licenses
 and sources, which nothing else here does. The policy is the repository's `deny.toml`,
@@ -202,7 +202,7 @@ The glob inputs of `release.yml` (`rust-artifacts`, `python-native-library`,
 `nullglob`, not `globstar`. On macOS runners `shell: bash` is `/bin/bash`, bash 3.2,
 which has no `globstar` (added in bash 4.0): `shopt -s globstar` fails there and stopped
 the macOS builds of soyokaze's v0.8.1 release, while Linux passed. `build-rust` and
-`build-python` run on every platform, and `build-rustdoc` and `build-android` on the
+`build-python` run on every platform, and `build-rust-docs` and `build-android` on the
 primary one, which may be macOS. Every glob is expanded without `globstar`, including
 the Ubuntu-only `package`, so that one glob means the same on every job and runner.
 

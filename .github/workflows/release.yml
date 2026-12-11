@@ -67,7 +67,7 @@ on:
         description: cargo build on every platform, and upload rust-artifacts.
         type: boolean
         default: false
-      build-rustdoc:
+      build-rust-docs:
         description: cargo doc, packaged as NAME-VERSION-rustdoc archives.
         type: boolean
         default: false
@@ -429,7 +429,7 @@ jobs:
           fi
 
   build-rust:
-    name: Rust (${{ matrix.platform }})
+    name: Build Rust (${{ matrix.platform }})
     needs: [plan, version]
     if: inputs.build-rust
     runs-on: ${{ matrix.runner }}
@@ -491,10 +491,10 @@ jobs:
           name: rust-${{ matrix.platform }}
           path: ${{ runner.temp }}/rust
 
-  build-rustdoc:
-    name: Rustdoc
+  build-rust-docs:
+    name: Build Rust Docs
     needs: [plan, version]
-    if: inputs.build-rustdoc
+    if: inputs.build-rust-docs
     runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
     defaults:
       run:
@@ -516,7 +516,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ${{ inputs.rust-directory }}
-          key: build-rustdoc
+          key: build-rust-docs
       - name: cargo doc
         id: doc
         run: |
@@ -529,7 +529,7 @@ jobs:
           path: ${{ steps.doc.outputs.directory }}
 
   build-python:
-    name: Python (${{ inputs.python-native-library != '' && matrix.platform || 'any' }})
+    name: Build Python (${{ inputs.python-native-library != '' && matrix.platform || 'any' }})
     needs: [plan, version]
     if: inputs.build-python
     runs-on: ${{ matrix.runner }}
@@ -613,7 +613,7 @@ jobs:
           path: ${{ inputs.python-directory }}/dist
 
   build-android:
-    name: Android
+    name: Build Android
     needs: [plan, version]
     if: inputs.build-android
     runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
@@ -689,7 +689,7 @@ jobs:
           path: ${{ runner.temp }}/android
 
   build-docker:
-    name: Docker ${{ matrix.image }} (${{ matrix.platform }})
+    name: Build Docker ${{ matrix.image }} (${{ matrix.platform }})
     needs: [plan, version]
     if: inputs.build-docker
     runs-on: ${{ matrix.runner }}
@@ -763,7 +763,7 @@ jobs:
 
   package:
     name: Package
-    needs: [plan, version, build-rust, build-rustdoc, build-python, build-android, build-docker, publish-rust, publish-python]
+    needs: [plan, version, build-rust, build-rust-docs, build-python, build-android, build-docker, publish-rust, publish-python]
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.version.result == 'success' && inputs.package }}
     runs-on: ubuntu-latest
     defaults:
@@ -938,7 +938,7 @@ jobs:
 
   publish-rust:
     name: Publish to crates.io
-    needs: [plan, version, build-rust, build-rustdoc, build-python, build-android, build-docker]
+    needs: [plan, version, build-rust, build-rust-docs, build-python, build-android, build-docker]
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.version.result == 'success' && inputs.publish-rust }}
     runs-on: ubuntu-latest
     defaults:
@@ -980,7 +980,7 @@ jobs:
 
   publish-python:
     name: Publish to PyPI
-    needs: [plan, version, build-rust, build-rustdoc, build-python, build-android, build-docker]
+    needs: [plan, version, build-rust, build-rust-docs, build-python, build-android, build-docker]
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.version.result == 'success' && inputs.publish-python }}
     runs-on: ubuntu-latest
     defaults:

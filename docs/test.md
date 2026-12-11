@@ -48,7 +48,7 @@ rather than failing.
         --no-default-features --features full
 ```
 
-## test-rustdoc
+## test-rust-docs
 
 `cargo doc --workspace --no-deps --locked` with `RUSTDOCFLAGS=-D warnings`, on the first
 platform: a broken intra-doc link fails.
@@ -119,10 +119,10 @@ image name. `docker-build-args` has one `KEY=VALUE` per line.
 OSV-Scanner over the repository; `osv-args` (one argument per line, default
 `--recursive ./`) are its arguments.
 
-## test-deny
+## test-rust-deny
 
 [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) over the Cargo workspace or
-package in `rust-directory`: `cargo deny <deny-args> check`, through
+package in `rust-directory`: `cargo deny <rust-deny-args> check`, through
 `EmbarkStudios/cargo-deny-action@v2` on the stable toolchain. It reads RustSec's
 advisories (vulnerable, unsound and unmaintained crates) and checks licenses, banned
 crates and the sources of every dependency, as the repository's `deny.toml` says. The
@@ -131,7 +131,7 @@ license, so every dependency would fail.
 
 | Input | Default | |
 |---|---|---|
-| `deny-args` | `--all-features --locked` | Before `check`; `--all-features` checks optional dependencies too |
+| `rust-deny-args` | `--all-features --locked` | Before `check`; `--all-features` checks optional dependencies too |
 
 A `deny.toml` to start from; list in `allow` the licenses the graph really uses
 (`cargo deny check licenses` names the rest), and ignore an advisory only by its ID,
