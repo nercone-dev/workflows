@@ -20,11 +20,29 @@ On every platform, in `rust-directory`: `cargo fmt --all --check`, then
 | `rust-fmt` | `true` | `false` skips `cargo fmt` |
 | `rust-clippy` | `true` | `false` skips `cargo clippy` |
 | `rust-clippy-args` | `-D warnings` | After `--` |
+| `rust-include-ignored` | `false` | `true` also runs the tests marked `#[ignore]` (`cargo test -- --include-ignored`), for a project that uses `#[ignore]` only for tests that need a tool such as a C compiler, and has it installed (`apt-packages` and its siblings) |
+| `rust-msrv` | `true` | `false` skips the MSRV check below |
+| `rust-msrv-args` | `--workspace --all-targets --locked --all-features` | Arguments of the MSRV check |
+| `rust-no-std-targets` | | Targets of the `no_std` check below; empty skips it |
+| `rust-no-std-builds` | | One set of `cargo build` arguments per line, required with the targets |
+
+Two more checks run once, on the first platform, because they do not depend on it:
+
+- **MSRV**: `cargo hack check --rust-version <rust-msrv-args>` with
+  `--profile <rust-profile>`. [cargo-hack](https://github.com/taiki-e/cargo-hack) builds
+  each package with the toolchain of its own `rust-version` in `Cargo.toml`, so the
+  version is declared in one place and the check cannot disagree with it. Packages need
+  `rust-version`; set `rust-msrv` to `false` for a project that declares none. `rust-features`
+  is not used: list the packages and features to check in `rust-msrv-args`.
+- **no_std**: for every target of `rust-no-std-targets` (bare-metal ones such as
+  `thumbv7em-none-eabihf`) and every line of `rust-no-std-builds`,
+  `cargo build --locked --target <target> <line>`. It fails when a dependency needs the
+  standard library.
 
 ## test-rust-features
 
-On the first platform, in `rust-directory`, once for every line of `rust-feature-sets`,
-one after another: `cargo check --workspace --lib --locked`, then (unless `rust-clippy`
+On the first platform, in `rust-directory`. With `rust-feature-sets`, once for every
+line, one after another: `cargo check --workspace --lib --locked`, then (unless `rust-clippy`
 is `false`) `cargo clippy --workspace --all-targets --locked -- <rust-clippy-args>`, then
 `cargo test --workspace --locked`, each with `--profile <rust-profile>` and the line's
 arguments instead of `rust-features`.
@@ -36,9 +54,19 @@ a dependency that the library forgot to ask for. Targets that need features a se
 leaves out should declare `required-features` in `Cargo.toml`, so they are skipped
 rather than failing.
 
+With `rust-each-feature`, every feature of every package is also built on its own:
+`cargo hack check --workspace --lib --locked --each-feature --no-default-features`, with
+`--profile <rust-profile>` and warnings denied. It finds a feature that compiles only
+together with another one (a missing dependency in `Cargo.toml`, or an import used only
+under another feature). `rust-feature-partitions` splits the single features into that
+many parallel jobs (`--partition`), which is worth it for many features or a slow native
+dependency; the feature sets run in the first of them.
+
 | Input | Default | |
 |---|---|---|
-| `rust-feature-sets` | | One set of feature arguments per line (required); blank lines are ignored |
+| `rust-feature-sets` | | One set of feature arguments per line; blank lines are ignored. Required unless `rust-each-feature` is `true` |
+| `rust-each-feature` | `false` | Also build every feature alone |
+| `rust-feature-partitions` | `1` | The number of parallel jobs |
 
 ```yaml
       test-rust-features: true
@@ -48,6 +76,17 @@ rather than failing.
         --no-default-features --features full
 ```
 
+## test-rust-miri
+
+On the first platform, in `rust-directory`, on the nightly toolchain with Miri:
+`cargo miri test <rust-miri-args>`. Miri reports undefined behaviour in `unsafe` code, so
+list the tests that exercise it; Miri is slow, and tests that call into C or the operating
+system do not run under it.
+
+| Input | Default | |
+|---|---|---|
+| `rust-miri-args` | `--workspace --locked --all-features` | Arguments of `cargo miri test` |
+
 ## test-rust-docs
 
 `cargo doc --workspace --no-deps --locked` with `RUSTDOCFLAGS=-D warnings`, on the first
@@ -55,17 +94,35 @@ platform: a broken intra-doc link fails.
 
 ## test-ffi
 
-For a crate with a C interface, on every Linux and macOS platform: builds the library,
-then compiles each C source with `cc -std=c11 -Wall -Wextra`, runs it against the shared
-library, and again against the static library. The static link uses the native libraries
-rustc reports (`--print native-static-libs`); none reported is an error, since the link
-would fail obscurely.
+For a library with a C ABI, whatever it is written in. On `ffi-platforms` (Linux and
+macOS; every platform when empty), relative to `ffi-directory` (`rust-directory` when
+empty):
+
+1. On the first platform: `ffi-header-command`, run with bash, which must fail when the C
+   headers differ from the source they are generated from (such as `cbindgen --verify`,
+   or a script's `--check`). Empty skips it.
+2. Builds the library: `ffi-build-command` with bash, or for a Rust library
+   `cargo build --lib` with `--profile <rust-profile>` and `<rust-features>`.
+3. Compiles each C source of `ffi-sources` with `cc -std=c11 -Wall -Wextra`, runs it
+   against the shared library, and again against the static library. Empty `ffi-sources`
+   skips steps 2 and 3, for a project that only checks its headers.
+
+For a Rust library the static link uses the native libraries rustc reports
+(`--print native-static-libs`); none reported is an error, since the link would fail
+obscurely. A library built by `ffi-build-command` gets `ffi-static-libs` as linker
+arguments, if it needs any.
 
 | Input | Default | |
 |---|---|---|
-| `ffi-library` | | The library name, `soyokaze` for `libsoyokaze` (required) |
+| `ffi-platforms` | every platform | A subset of `platforms`; Windows is not supported |
+| `ffi-directory` | `rust-directory` | The directory the paths below are relative to |
+| `ffi-header-command` | | See above |
+| `ffi-library` | | The library name, `soyokaze` for `libsoyokaze` (required with `ffi-sources`) |
 | `ffi-sources` | `tests/ffi.c` | Each source is its own program |
 | `ffi-include` | `include` | The header directory |
+| `ffi-build-command` | | Builds the library; empty builds the Rust library |
+| `ffi-library-directory` | Cargo's target directory | Where `lib<name>.so`, `.dylib` and `.a` are (required with `ffi-build-command`) |
+| `ffi-static-libs` | | Linker arguments of the static link |
 
 ## test-python
 
@@ -78,8 +135,10 @@ On every platform and Python version (and OpenSSL version, when given), in
 | `python-directory` | `.` | The directory of `pyproject.toml` |
 | `python-versions` | `3.14` | Separated by spaces |
 | `python-build` | `true` | `false` for a project that is not a package |
-| `python-native` | `false` | Build the Rust library (`cargo build --lib` in `rust-directory`) first, for a package that loads it |
-| `python-test-command` | `uv run pytest` | Run with bash; empty runs no tests |
+| `python-platforms` | every platform | Platforms the Python tests run on, a subset of `platforms` |
+| `python-native` | `false` | Build the Rust library first, for a package that loads it |
+| `python-native-command` | | Run in `rust-directory` with bash instead of `cargo build --lib`, for another profile, package or feature set |
+| `python-test-command` | `uv run pytest` | Run with bash in `python-directory`; `PYTHON_VERSION` is the version under test, `RUNNER_OS` the platform; empty runs no tests |
 | `openssl-versions` | | OpenSSL version lines (`3`, `4`, `3.5`) to test against; each adds a dimension to the matrix |
 | `openssl-repository` | `nercone-rear/openssl` | Where the prebuilt OpenSSL comes from |
 | `openssl-variable` | | Another variable that receives the library directory (`KAEDE_OPENSSL`) |

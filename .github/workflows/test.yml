@@ -47,7 +47,9 @@ on:
         type: boolean
         default: false
       test-ffi:
-        description: Compile C sources against the crate's shared and static library, and run them.
+        description: >-
+          Verify a library with a C ABI: check that its headers are up to date, then compile C
+          sources against its shared and static library, and run them.
         type: boolean
         default: false
       rust-directory:
@@ -62,6 +64,10 @@ on:
         description: Feature arguments given to every cargo command.
         type: string
         default: --all-features
+      rust-include-ignored:
+        description: Also run the tests marked #[ignore] in test-rust (cargo test -- --include-ignored).
+        type: boolean
+        default: false
       rust-fmt:
         description: Check formatting with cargo fmt in test-rust.
         type: boolean
@@ -74,8 +80,28 @@ on:
         description: Arguments after "--" of cargo clippy.
         type: string
         default: -D warnings
+      rust-msrv:
+        description: >-
+          Check the minimum supported Rust version in test-rust, on the first platform: cargo hack
+          check --rust-version, which builds each package with the rust-version of its Cargo.toml.
+        type: boolean
+        default: true
+      rust-msrv-args:
+        description: Arguments of cargo hack check --rust-version.
+        type: string
+        default: --workspace --all-targets --locked --all-features
+      rust-no-std-targets:
+        description: >-
+          Bare-metal targets, separated by spaces. test-rust builds the library for each of them,
+          on the first platform. Empty skips the check.
+        type: string
+        default: ""
+      rust-no-std-builds:
+        description: Arguments of cargo build, one set per line, each built for every target of rust-no-std-targets (required with it).
+        type: string
+        default: ""
       test-rust-features:
-        description: cargo check, cargo clippy and cargo test once per feature set of rust-feature-sets, on the first platform.
+        description: cargo check, cargo clippy and cargo test once per feature set of rust-feature-sets, and with rust-each-feature every feature alone, on the first platform.
         type: boolean
         default: false
       rust-feature-sets:
@@ -84,18 +110,58 @@ on:
           (such as "--no-default-features --features tls").
         type: string
         default: ""
+      rust-each-feature:
+        description: Also cargo check the libraries with every feature alone (cargo-hack), in test-rust-features.
+        type: boolean
+        default: false
+      rust-feature-partitions:
+        description: The number of parallel jobs test-rust-features is split into; every one takes a share of the single features, the first also the feature sets.
+        type: string
+        default: "1"
+      test-rust-miri:
+        description: cargo miri test on the nightly toolchain, on the first platform.
+        type: boolean
+        default: false
+      rust-miri-args:
+        description: Arguments of cargo miri test.
+        type: string
+        default: --workspace --locked --all-features
+      ffi-platforms:
+        description: Platforms of test-ffi (Linux and macOS only), separated by spaces, each one of platforms. Empty means every platform.
+        type: string
+        default: ""
+      ffi-directory:
+        description: The directory the other ffi inputs are relative to. Empty means rust-directory.
+        type: string
+        default: ""
+      ffi-header-command:
+        description: A command that fails when the C headers differ from their source (such as cbindgen --verify). Empty skips the check.
+        type: string
+        default: ""
       ffi-library:
-        description: The name of the library to link (soyokaze for libsoyokaze).
+        description: The name of the library to link (soyokaze for libsoyokaze). Required with ffi-sources.
         type: string
         default: ""
       ffi-sources:
-        description: C sources, each compiled into its own program, separated by spaces.
+        description: C sources, each compiled into its own program, separated by spaces. Empty compiles none.
         type: string
         default: tests/ffi.c
       ffi-include:
         description: The directory of the C headers.
         type: string
         default: include
+      ffi-build-command:
+        description: The command that builds the library, run with bash. Empty builds the Rust library (cargo build --lib).
+        type: string
+        default: ""
+      ffi-library-directory:
+        description: The directory the built library is in. Empty means the Cargo target directory (required with ffi-build-command).
+        type: string
+        default: ""
+      ffi-static-libs:
+        description: Linker arguments the static library needs besides itself. Empty means those rustc reports for a Rust library, and none for ffi-build-command.
+        type: string
+        default: ""
 
       # Python.
       test-python:
@@ -114,12 +180,20 @@ on:
         description: Check that the package builds (uv build). Off for a project that is not packaged.
         type: boolean
         default: true
+      python-platforms:
+        description: Platforms of test-python, separated by spaces, each one of platforms. Empty means every platform.
+        type: string
+        default: ""
       python-native:
-        description: Build the Rust library (cargo build --lib) before the Python tests.
+        description: Build the Rust library before the Python tests (cargo build --lib, or python-native-command).
         type: boolean
         default: false
+      python-native-command:
+        description: The command python-native runs instead of cargo build --lib, in rust-directory. Empty runs cargo build --lib.
+        type: string
+        default: ""
       python-test-command:
-        description: The command that runs the tests, in python-directory. Empty runs none.
+        description: The command that runs the tests, in python-directory, with PYTHON_VERSION set. Empty runs none.
         type: string
         default: uv run pytest
       openssl-versions:
@@ -259,6 +333,8 @@ jobs:
       platforms: ${{ steps.plan.outputs.platforms }}
       primary: ${{ steps.plan.outputs.primary }}
       python: ${{ steps.plan.outputs.python }}
+      ffi: ${{ steps.plan.outputs.ffi }}
+      partitions: ${{ steps.plan.outputs.partitions }}
       node: ${{ steps.plan.outputs.node }}
       docker: ${{ steps.plan.outputs.docker }}
       skip: ${{ steps.plan.outputs.skip }}
@@ -269,6 +345,9 @@ jobs:
           platforms: ${{ inputs.platforms }}
           experimental-platforms: ${{ inputs.experimental-platforms }}
           python-versions: ${{ inputs.python-versions }}
+          python-platforms: ${{ inputs.python-platforms }}
+          ffi-platforms: ${{ inputs.ffi-platforms }}
+          partitions: ${{ inputs.rust-feature-partitions }}
           node-versions: ${{ inputs.node-versions }}
           openssl-versions: ${{ inputs.openssl-versions }}
           docker-images: ${{ inputs.docker-images }}
@@ -323,13 +402,51 @@ jobs:
         # Word splitting of the argument lists is intended.
         run: cargo clippy --workspace --all-targets --locked --profile "$PROFILE" $RUST_FEATURES -- $CLIPPY_ARGS
       - name: cargo test
-        run: cargo test --workspace --locked --profile "$PROFILE" $RUST_FEATURES
+        env:
+          INCLUDE_IGNORED: ${{ inputs.rust-include-ignored }}
+        run: |
+          if [ "$INCLUDE_IGNORED" = true ]; then
+            cargo test --workspace --locked --profile "$PROFILE" $RUST_FEATURES -- --include-ignored
+          else
+            cargo test --workspace --locked --profile "$PROFILE" $RUST_FEATURES
+          fi
+      # The next checks do not depend on the platform, so they run on the first.
+      - if: inputs.rust-msrv && matrix.platform == fromJSON(needs.plan.outputs.primary).platform
+        uses: taiki-e/install-action@cargo-hack
+      - name: MSRV
+        if: inputs.rust-msrv && matrix.platform == fromJSON(needs.plan.outputs.primary).platform
+        env:
+          MSRV_ARGS: ${{ inputs.rust-msrv-args }}
+        # Word splitting of the argument list is intended.
+        run: cargo hack check --rust-version --profile "$PROFILE" $MSRV_ARGS
+      - name: no_std
+        if: inputs.rust-no-std-targets != '' && matrix.platform == fromJSON(needs.plan.outputs.primary).platform
+        env:
+          TARGETS: ${{ inputs.rust-no-std-targets }}
+          BUILDS: ${{ inputs.rust-no-std-builds }}
+        run: |
+          set -euo pipefail
+          [ -n "$(printf '%s' "$BUILDS" | tr -d '[:space:]')" ] || { echo "::error::rust-no-std-targets needs rust-no-std-builds"; exit 1; }
+          # Word splitting of the target and argument lists is intended.
+          rustup target add $TARGETS
+          for target in $TARGETS; do
+            while IFS= read -r build; do
+              [ -n "$(printf '%s' "$build" | tr -d '[:space:]')" ] || continue
+              echo "::group::$target: $build"
+              cargo build --locked --profile "$PROFILE" --target "$target" $build
+              echo "::endgroup::"
+            done <<< "$BUILDS"
+          done
 
   test-rust-features:
-    name: Test Rust Features
+    name: Test Rust Features ${{ matrix.partition }}
     needs: plan
     if: inputs.test-rust-features && needs.plan.outputs.skip != 'true'
     runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: ${{ fromJSON(needs.plan.outputs.partitions) }}
     defaults:
       run:
         shell: bash
@@ -355,17 +472,29 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ${{ inputs.rust-directory }}
-          key: test-rust-features
+          key: test-rust-features-${{ strategy.job-index }}
+      - if: inputs.rust-each-feature
+        uses: taiki-e/install-action@cargo-hack
+      # Warnings are denied: an import used only under another feature is a
+      # warning when that feature is off.
+      - name: Every feature alone
+        if: inputs.rust-each-feature
+        env:
+          PARTITION: ${{ matrix.partition }}
+        run: RUSTFLAGS="${RUSTFLAGS:-} -D warnings" cargo hack check --workspace --lib --locked --each-feature --no-default-features --profile "$PROFILE" --partition "$PARTITION"
       # One job for every set, one after another: the sets share the build of
       # the dependencies they have in common (.docs/design.md, "Feature sets").
       - name: Every feature set
+        # The sets are not split: they are few, and share one build.
+        if: matrix.partition == fromJSON(needs.plan.outputs.partitions)[0]
         env:
           SETS: ${{ inputs.rust-feature-sets }}
+          EACH: ${{ inputs.rust-each-feature }}
           CLIPPY: ${{ inputs.rust-clippy }}
           CLIPPY_ARGS: ${{ inputs.rust-clippy-args }}
         run: |
           set -euo pipefail
-          [ -n "$(printf '%s' "$SETS" | tr -d '[:space:]')" ] || { echo "::error::test-rust-features needs rust-feature-sets"; exit 1; }
+          [ -n "$(printf '%s' "$SETS" | tr -d '[:space:]')" ] || { [ "$EACH" = true ] && exit 0; echo "::error::test-rust-features needs rust-feature-sets or rust-each-feature"; exit 1; }
           while IFS= read -r set; do
             [ -n "$(printf '%s' "$set" | tr -d '[:space:]')" ] || continue
             echo "::group::$set"
@@ -379,6 +508,42 @@ jobs:
             cargo test --workspace --locked --profile "$PROFILE" $set
             echo "::endgroup::"
           done <<< "$SETS"
+
+  test-rust-miri:
+    name: Test Rust Miri
+    needs: plan
+    if: inputs.test-rust-miri && needs.plan.outputs.skip != 'true'
+    runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.rust-directory }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A tag by name: release.yml moves a release tag onto its version
+          # commit, and checkout fails on a tag that has moved since the run
+          # started (a second trigger of the same release, or a re-run).
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
+          lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
+          persist-credentials: false
+      - uses: nercone-dev/workflows/actions/setup@main
+        with:
+          apt-packages: ${{ inputs.apt-packages }}
+          brew-packages: ${{ inputs.brew-packages }}
+          choco-packages: ${{ inputs.choco-packages }}
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.rust-directory }}
+          key: test-rust-miri
+      - name: cargo miri test
+        env:
+          MIRI_ARGS: ${{ inputs.rust-miri-args }}
+        run: cargo miri test $MIRI_ARGS
 
   test-rust-docs:
     name: Test Rust Docs
@@ -452,16 +617,16 @@ jobs:
     continue-on-error: ${{ matrix.experimental }}
     # See .docs/design.md, "macOS runner queue".
     concurrency:
-      group: ${{ matrix.runner == 'macos-latest' && 'runner-macos-latest' || format('{0}-{1}-{2}-{3}', github.run_id, github.job, strategy.job-index, inputs.rust-directory) }}
+      group: ${{ matrix.runner == 'macos-latest' && 'runner-macos-latest' || format('{0}-{1}-{2}-{3}', github.run_id, github.job, strategy.job-index, inputs.ffi-directory || inputs.rust-directory) }}
       queue: max
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.platforms) }}
+        include: ${{ fromJSON(needs.plan.outputs.ffi) }}
     defaults:
       run:
         shell: bash
-        working-directory: ${{ inputs.rust-directory }}
+        working-directory: ${{ inputs.ffi-directory || inputs.rust-directory }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -477,36 +642,67 @@ jobs:
           apt-packages: ${{ inputs.apt-packages }}
           brew-packages: ${{ inputs.brew-packages }}
           choco-packages: ${{ inputs.choco-packages }}
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - if: inputs.ffi-build-command == ''
+        uses: dtolnay/rust-toolchain@stable
+      - if: inputs.ffi-build-command == ''
+        uses: Swatinem/rust-cache@v2
         with:
-          workspaces: ${{ inputs.rust-directory }}
+          workspaces: ${{ inputs.ffi-directory || inputs.rust-directory }}
           key: test-ffi-${{ matrix.platform }}
+      # The headers do not depend on the platform, so they are checked on the first.
+      - name: Check the headers
+        if: inputs.ffi-header-command != '' && matrix.platform == fromJSON(needs.plan.outputs.ffi)[0].platform
+        env:
+          HEADER_COMMAND: ${{ inputs.ffi-header-command }}
+        run: bash -euo pipefail -c "$HEADER_COMMAND"
       - name: Build the library
-        run: cargo build --lib --locked --profile "$PROFILE" $RUST_FEATURES
+        if: inputs.ffi-sources != ''
+        env:
+          BUILD_COMMAND: ${{ inputs.ffi-build-command }}
+        run: |
+          if [ -n "$BUILD_COMMAND" ]; then
+            bash -euo pipefail -c "$BUILD_COMMAND"
+          else
+            cargo build --lib --locked --profile "$PROFILE" $RUST_FEATURES
+          fi
       - name: Compile and run the C sources
+        if: inputs.ffi-sources != ''
         env:
           CARGO_TERM_COLOR: never
+          BUILD_COMMAND: ${{ inputs.ffi-build-command }}
           LIBRARY: ${{ inputs.ffi-library }}
+          LIBRARY_DIRECTORY: ${{ inputs.ffi-library-directory }}
+          STATIC_LIBS: ${{ inputs.ffi-static-libs }}
           SOURCES: ${{ inputs.ffi-sources }}
           INCLUDE: ${{ inputs.ffi-include }}
           OS: ${{ matrix.os }}
         run: |
           set -euo pipefail
-          [ -n "$LIBRARY" ] || { echo "::error::test-ffi needs ffi-library"; exit 1; }
+          [ -n "$LIBRARY" ] || { echo "::error::test-ffi needs ffi-library with ffi-sources"; exit 1; }
           case "$OS" in
             linux) path=LD_LIBRARY_PATH ;;
             macos) path=DYLD_LIBRARY_PATH ;;
             *) echo "::error::test-ffi runs on linux and macos only"; exit 1 ;;
           esac
-          target="$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory)/$PROFILE_DIR"
 
-          # The libraries a static link needs besides the crate. A link
-          # without them fails obscurely, so none reported is an error.
-          libs=$(cargo rustc --lib --locked --profile "$PROFILE" $RUST_FEATURES --crate-type staticlib -- --print native-static-libs 2>&1 \
-            | sed -n 's/^note: native-static-libs: //p' | tail -n 1)
-          [ -n "$libs" ] || { echo "::error::rustc reported no native static libraries"; exit 1; }
-          echo "native static libraries: $libs"
+          if [ -n "$LIBRARY_DIRECTORY" ]; then
+            target="$(cd "$LIBRARY_DIRECTORY" && pwd)"
+          elif [ -z "$BUILD_COMMAND" ]; then
+            target="$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory)/$PROFILE_DIR"
+          else
+            echo "::error::ffi-build-command needs ffi-library-directory"; exit 1
+          fi
+
+          # The libraries a static link needs besides the library itself. A
+          # link without them fails obscurely, so a Rust library that reports
+          # none is an error.
+          libs="$STATIC_LIBS"
+          if [ -z "$libs" ] && [ -z "$BUILD_COMMAND" ]; then
+            libs=$(cargo rustc --lib --locked --profile "$PROFILE" $RUST_FEATURES --crate-type staticlib -- --print native-static-libs 2>&1 \
+              | sed -n 's/^note: native-static-libs: //p' | tail -n 1)
+            [ -n "$libs" ] || { echo "::error::rustc reported no native static libraries"; exit 1; }
+          fi
+          echo "static link arguments: $libs"
 
           for source in $SOURCES; do
             name="$(basename "$source" .c)"
@@ -515,6 +711,7 @@ jobs:
             env "$path=$target" "$RUNNER_TEMP/$name-shared"
             echo "::endgroup::"
             echo "::group::$source against the static library"
+            # Word splitting of the link arguments is intended.
             cc -std=c11 -Wall -Wextra -I"$INCLUDE" "$source" "$target/lib$LIBRARY.a" $libs -o "$RUNNER_TEMP/$name-static"
             "$RUNNER_TEMP/$name-static"
             echo "::endgroup::"
@@ -563,7 +760,14 @@ jobs:
       - name: Build the Rust library
         if: inputs.python-native
         working-directory: ${{ inputs.rust-directory }}
-        run: cargo build --lib --locked --profile "$PROFILE" $RUST_FEATURES
+        env:
+          NATIVE_COMMAND: ${{ inputs.python-native-command }}
+        run: |
+          if [ -n "$NATIVE_COMMAND" ]; then
+            bash -euo pipefail -c "$NATIVE_COMMAND"
+          else
+            cargo build --lib --locked --profile "$PROFILE" $RUST_FEATURES
+          fi
       - if: matrix.openssl != ''
         uses: nercone-dev/workflows/actions/openssl@main
         with:
@@ -580,6 +784,8 @@ jobs:
         run: uv build
       - name: Run the tests
         if: inputs.python-test-command != ''
+        env:
+          PYTHON_VERSION: ${{ matrix.python }}
         run: ${{ inputs.python-test-command }}
 
   test-go:

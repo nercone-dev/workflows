@@ -13,9 +13,22 @@ inputs:
   python-versions:
     description: Python versions, separated by spaces.
     default: ""
+  python-platforms:
+    description: >-
+      Platforms of the Python matrix, separated by spaces, each one of
+      platforms. Empty means every platform.
+    default: ""
+  ffi-platforms:
+    description: >-
+      Platforms of the C ABI tests, separated by spaces, each one of
+      platforms. Empty means every platform.
+    default: ""
   node-versions:
     description: Node.js versions, separated by spaces.
     default: ""
+  partitions:
+    description: The number of parts a job that can be split is split into.
+    default: "1"
   openssl-versions:
     description: OpenSSL version lines (such as 3 or 3.5), separated by spaces.
     default: ""
@@ -38,6 +51,12 @@ outputs:
   python:
     description: JSON list of platform objects with python and openssl keys.
     value: ${{ steps.plan.outputs.python }}
+  ffi:
+    description: JSON list of the platform objects of the C ABI tests.
+    value: ${{ steps.plan.outputs.ffi }}
+  partitions:
+    description: JSON list of the parts "1/N" to "N/N".
+    value: ${{ steps.plan.outputs.partitions }}
   node:
     description: JSON list of the primary platform object with a node key.
     value: ${{ steps.plan.outputs.node }}
@@ -70,6 +89,9 @@ runs:
         PLATFORMS: ${{ inputs.platforms }}
         EXPERIMENTAL: ${{ inputs.experimental-platforms }}
         PYTHON_VERSIONS: ${{ inputs.python-versions }}
+        PYTHON_PLATFORMS: ${{ inputs.python-platforms }}
+        FFI_PLATFORMS: ${{ inputs.ffi-platforms }}
+        PARTITIONS: ${{ inputs.partitions }}
         NODE_VERSIONS: ${{ inputs.node-versions }}
         OPENSSL_VERSIONS: ${{ inputs.openssl-versions }}
         DOCKER_IMAGES: ${{ inputs.docker-images }}
@@ -100,15 +122,30 @@ runs:
           | unique_by(.platform) as $unique
           | if ($unique | length) != length then error("a platform is listed twice") else . end')
 
-        python=$(jq -cn --argjson platforms "$platforms" --arg versions "$PYTHON_VERSIONS" --arg openssl "$OPENSSL_VERSIONS" '
+        python=$(jq -cn --argjson platforms "$platforms" --arg versions "$PYTHON_VERSIONS" --arg openssl "$OPENSSL_VERSIONS" --arg only "$PYTHON_PLATFORMS" '
           def words: [splits("\\s+")] | map(select(. != ""));
           ($versions | words) as $versions
           | ($openssl | words | if length == 0 then [""] else . end) as $openssl
-          | [$platforms[] as $platform | $versions[] as $version | $openssl[] as $major
+          | ($only | words) as $only
+          | [$platforms[] | select(($only | length) == 0 or (.platform as $name | $only | index($name) != null))] as $selected
+          | if ($only | length) != 0 and ($only | map(select(. as $name | $platforms | map(.platform) | index($name) | not)) | length) > 0
+            then error("python-platforms: a platform is not in platforms") else . end
+          | [$selected[] as $platform | $versions[] as $version | $openssl[] as $major
              | $platform + {python: $version, openssl: $major}]')
+
+        ffi=$(jq -cn --argjson platforms "$platforms" --arg only "$FFI_PLATFORMS" '
+          ([$only | splits("\\s+")] | map(select(. != ""))) as $only
+          | if ($only | map(select(. as $name | $platforms | map(.platform) | index($name) | not)) | length) > 0
+            then error("ffi-platforms: a platform is not in platforms") else . end
+          | [$platforms[] | select(($only | length) == 0 or (.platform as $name | $only | index($name) != null))]')
 
         node=$(jq -cn --argjson platforms "$platforms" --arg versions "$NODE_VERSIONS" '
           [([$versions | splits("\\s+")] | map(select(. != "")))[] as $version | $platforms[0] + {node: $version}]')
+
+        partitions=$(jq -cn --arg count "$PARTITIONS" '
+          ($count | tonumber) as $count
+          | if $count < 1 or $count != ($count | floor) then error("partitions must be a positive integer") else . end
+          | [range(1; $count + 1) | "\(.)/\($count)"]')
 
         images=$(jq -cn --arg lines "$DOCKER_IMAGES" '
           [$lines | split("\n")[] | split(" ") | map(select(. != "")) | select(length > 0)
@@ -127,6 +164,8 @@ runs:
           echo "primary=$(jq -c '.[0]' <<< "$platforms")"
           echo "python=$python"
           echo "node=$node"
+          echo "partitions=$partitions"
+          echo "ffi=$ffi"
           echo "images=$images"
           echo "docker=$docker"
         } >> "$GITHUB_OUTPUT"

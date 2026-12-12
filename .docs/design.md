@@ -63,6 +63,49 @@ platform with its own features. The sets are listed, not generated (cargo-hack's
 `--feature-powerset`): the number of combinations grows quickly, and a project knows
 which ones a user can meet.
 
+**MSRV, no_std and Miri.** MSRV and `no_std` are steps of `test-rust`, not jobs: they
+share its checkout, toolchain and cache. They run once, on the first platform, since the
+minimum Rust version and the absence of a standard library do not depend on the operating
+system. The MSRV check is on by default, because a declared `rust-version` that nothing
+checks is wrong sooner or later; it takes the version from `Cargo.toml` (cargo-hack's
+`--rust-version`) instead of an input, so there is one place to change. `no_std` is off
+until `rust-no-std-targets` names targets, since most crates have none. The cargo
+arguments of both are inputs: which packages keep an MSRV, which features build without
+`alloc`, differ by project. The `no_std` builds are one loop over the targets, so the
+dependencies are fetched once. *Set aside:* a matrix over targets, which would repeat that
+setup per target for builds that take seconds. Miri (`test-rust-miri`) stays a job of its
+own: it needs the nightly toolchain, and it is slow.
+
+**Every feature alone** (`rust-each-feature` of `test-rust-features`) uses cargo-hack rather
+than a script of the repository: a script would have to be copied into every project that
+wants the check. It is a switch of `test-rust-features`, which also tests the
+combinations a project lists, because both answer the same question (does this feature
+selection build) and share the toolchain and cache; but the number of single features
+follows the packages and cannot be listed in the caller. The jobs are a matrix made by
+`actions/plan` (`partitions`) for builds that take minutes (a native dependency), not one
+job per feature. The feature sets are not split: they are few, and one job builds them
+with shared dependencies.
+
+**Ignored tests.** A test marked `#[ignore]` is skipped by `cargo test`, so it runs only if
+someone remembers it. The usual reason is a tool the test needs (a C compiler), which a
+CI runner has. `rust-include-ignored` makes `test-rust` run them, instead of a job that
+lists tests by name and would drift from the code. It is off by default: another
+project's `#[ignore]` may mean "slow" or "broken", and turning it on for every caller
+would change what they run.
+
+**`test-ffi` is not about Rust.** It verifies a library with a C ABI: the headers, then a C
+program linked against the shared and static library. How the library is built
+(`ffi-build-command`) and how the headers are generated (`ffi-header-command`) are the
+caller's, because cbindgen, a script and a hand-written header all exist; Rust is only
+the default. The header check is a step of this job and not a job of its own, since it is
+the same question (is the C interface right) and the same project layout. It is the one
+place a job runs a command of the repository, and it only decides pass or fail.
+`ffi-platforms` and `python-platforms` let those jobs run on fewer platforms than the
+Rust jobs, for a library whose loading is tested on some platforms only;
+`python-native-command` lets `test-python` build the library with the project's own
+cargo arguments. *Set aside:* a
+generic "run these commands" job, which would be the hooks `Three workflows` rejects.
+
 **Fuzzing** (`fuzz.yml`) is a workflow of its own, for a schedule and for manual runs,
 not a job of `test.yml`: a fuzz run explores new inputs, so it would fail a pull request
 over a bug the pull request did not bring, and it needs minutes per target to find
