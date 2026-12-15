@@ -77,6 +77,17 @@ that a caller repeats the inputs that say what is built (`platforms`, `apt-packa
 `python-versions`): they must agree, since an environment is only valid on the runner and
 with the system packages it was made with.
 
+**One job per profile.** The first version built every profile, the feature sets and the
+documentation of a platform in one job: on soyokaze that took 33 minutes on Linux and over
+an hour and a half on the Intel macOS runner, longer than the tests it was to speed up, and
+the tests waited for it. A job per platform and profile (and one for the feature sets and
+documentation of the first platform) runs them side by side, so the Build takes as long as
+its slowest unit; each unit is an artifact, and a job unpacks those it needs (`unpack` takes a
+glob, and archives with different file names merge into one directory). The units of a
+macOS platform still queue behind one another in the `runner-macos-latest` group ("macOS
+runner queue"), so on `macos-aarch64` splitting does not shorten the Build. *Set aside:*
+one job per feature set, whose shared dependencies would be built in each.
+
 **Optional and tolerant.** `build` is off by default, so every caller keeps working
 unchanged, and a job that finds no artifact (the Build was off, an experimental platform
 failed, a re-run came after the one-day retention) prepares for itself as it did. The

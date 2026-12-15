@@ -7,7 +7,9 @@ description: >-
 
 inputs:
   name:
-    description: The artifact's name.
+    description: >-
+      The artifact's name, or a glob that matches several (such as build-rust-linux-x86_64-{dev,sets});
+      their archives are all unpacked.
     required: true
 
 outputs:
@@ -23,8 +25,9 @@ runs:
       uses: actions/download-artifact@v8
       continue-on-error: true
       with:
-        name: ${{ inputs.name }}
-        path: ${{ runner.temp }}/unpack-${{ inputs.name }}
+        pattern: ${{ inputs.name }}
+        merge-multiple: true
+        path: ${{ runner.temp }}/unpack
     - id: unpack
       shell: bash
       env:
@@ -32,16 +35,19 @@ runs:
         DOWNLOADED: ${{ steps.download.outcome }}
       run: |
         set -euo pipefail
-        if [ "$DOWNLOADED" != success ]; then
+        directory="$RUNNER_TEMP/unpack"
+        shopt -s nullglob
+        archives=("$directory"/*.tar.zst "$directory"/*.tar.gz)
+        if [ "$DOWNLOADED" != success ] || [ ${#archives[@]} -eq 0 ]; then
           echo "::notice::no artifact $NAME in this run; preparing without it"
           echo "restored=false" >> "$GITHUB_OUTPUT"
           exit 0
         fi
-        directory="$RUNNER_TEMP/unpack-$NAME"
-        if [ -f "$directory/$NAME.tar.zst" ]; then
-          zstd -dc "$directory/$NAME.tar.zst" | tar -P -xf -
-        else
-          tar -P --force-local -xzf "$directory/$NAME.tar.gz"
-        fi
+        for archive in "${archives[@]}"; do
+          case "$archive" in
+            *.tar.zst) zstd -dc "$archive" | tar -P -xf - ;;
+            *) tar -P --force-local -xzf "$archive" ;;
+          esac
+        done
         rm -rf "$directory"
         echo "restored=true" >> "$GITHUB_OUTPUT"

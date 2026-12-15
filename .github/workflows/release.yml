@@ -479,7 +479,7 @@ jobs:
           # Not on macOS: these jobs set MACOSX_DEPLOYMENT_TARGET, which the Build does not,
           # and cargo's fingerprints do not include it.
           build: ${{ inputs.build && matrix.os != 'macos' }}
-          name: build-rust-${{ matrix.platform }}
+          name: build-rust-${{ matrix.platform }}-${{ inputs.rust-profile }}
           workspaces: ${{ inputs.rust-directory }}
           key: build-rust-${{ matrix.platform }}
       - name: cargo build
@@ -554,7 +554,7 @@ jobs:
       - uses: nercone-dev/workflows/actions/rust-cache@main
         with:
           build: ${{ inputs.build }}
-          name: build-rust-${{ fromJSON(needs.plan.outputs.primary).platform }}
+          name: build-rust-${{ fromJSON(needs.plan.outputs.primary).platform }}-${{ inputs.rust-profile }}
           workspaces: ${{ inputs.rust-directory }}
           key: build-rust-docs
       - name: cargo doc
@@ -618,7 +618,7 @@ jobs:
         with:
           # Not in the manylinux container (other paths) and not on macOS (deployment target).
           build: ${{ inputs.build && matrix.container == '' && matrix.os != 'macos' }}
-          name: build-rust-${{ matrix.platform }}
+          name: build-rust-${{ matrix.platform }}-${{ inputs.rust-profile }}
           workspaces: ${{ inputs.rust-directory }}
           key: build-python-${{ matrix.platform }}
       - name: Build the library into the package
@@ -1010,7 +1010,7 @@ jobs:
       - uses: nercone-dev/workflows/actions/rust-cache@main
         with:
           build: ${{ inputs.build }}
-          name: build-rust-linux-x86_64
+          name: build-rust-linux-x86_64-${{ inputs.rust-profile }}
           workspaces: ${{ inputs.rust-directory }}
           key: publish-rust
       - name: cargo publish

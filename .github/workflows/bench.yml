@@ -151,7 +151,7 @@ jobs:
       - uses: nercone-dev/workflows/actions/rust-cache@main
         with:
           build: ${{ inputs.build }}
-          name: build-rust-${{ matrix.platform }}
+          name: build-rust-${{ matrix.platform }}-release
           workspaces: ${{ inputs.rust-directory }}
           key: bench-rust-${{ matrix.platform }}
       - name: Set the environment

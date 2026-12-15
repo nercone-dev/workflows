@@ -404,7 +404,7 @@ jobs:
       - uses: nercone-dev/workflows/actions/rust-cache@main
         with:
           build: ${{ inputs.build }}
-          name: build-rust-${{ matrix.platform }}
+          name: build-rust-${{ matrix.platform }}-${{ inputs.rust-profile }}
           workspaces: ${{ inputs.rust-directory }}
           key: test-rust-${{ matrix.platform }}
       - name: cargo fmt
@@ -510,7 +510,7 @@ jobs:
       - uses: nercone-dev/workflows/actions/rust-cache@main
         with:
           build: ${{ inputs.build }}
-          name: build-rust-${{ fromJSON(needs.plan.outputs.primary).platform }}
+          name: ${{ format('build-rust-{0}-{{{1},sets}}', fromJSON(needs.plan.outputs.primary).platform, inputs.rust-profile) }}
           workspaces: ${{ inputs.rust-directory }}
           key: test-rust-features-${{ strategy.job-index }}
       - if: inputs.rust-each-feature
@@ -615,7 +615,7 @@ jobs:
       - uses: nercone-dev/workflows/actions/rust-cache@main
         with:
           build: ${{ inputs.build }}
-          name: build-rust-${{ fromJSON(needs.plan.outputs.primary).platform }}
+          name: ${{ format('build-rust-{0}-{{{1},sets}}', fromJSON(needs.plan.outputs.primary).platform, inputs.rust-profile) }}
           workspaces: ${{ inputs.rust-directory }}
           key: test-rust-docs
       - name: cargo doc
@@ -691,7 +691,7 @@ jobs:
         with:
           # The Build prepares rust-directory only.
           build: ${{ inputs.build && inputs.ffi-directory == '' }}
-          name: build-rust-${{ matrix.platform }}
+          name: build-rust-${{ matrix.platform }}-${{ inputs.rust-profile }}
           workspaces: ${{ inputs.ffi-directory || inputs.rust-directory }}
           key: test-ffi-${{ matrix.platform }}
       # The headers do not depend on the platform, so they are checked on the first.
@@ -801,7 +801,7 @@ jobs:
         uses: nercone-dev/workflows/actions/rust-cache@main
         with:
           build: ${{ inputs.build }}
-          name: build-rust-${{ matrix.platform }}
+          name: build-rust-${{ matrix.platform }}-${{ inputs.rust-profile }}
           workspaces: ${{ inputs.rust-directory }}
           key: test-python-${{ matrix.platform }}
       - name: Build the Rust library

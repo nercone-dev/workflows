@@ -155,6 +155,7 @@ jobs:
       primary: ${{ steps.plan.outputs.primary }}
       python: ${{ steps.plan.outputs.python }}
       skip: ${{ steps.plan.outputs.skip }}
+      rust: ${{ steps.units.outputs.rust }}
     steps:
       - id: plan
         uses: nercone-dev/workflows/actions/plan@main
@@ -164,9 +165,29 @@ jobs:
           python-versions: ${{ inputs.python-versions }}
           python-platforms: ${{ inputs.python-platforms }}
           openssl-versions: ${{ inputs.openssl-versions }}
+      # One job per platform and unit: a unit is a profile, or the feature sets and
+      # documentation (first platform only). They run side by side and each makes an
+      # artifact, build-rust-PLATFORM-UNIT.
+      - id: units
+        shell: bash
+        env:
+          PLATFORMS: ${{ steps.plan.outputs.platforms }}
+          PROFILES: ${{ inputs.rust-profiles }}
+          SETS: ${{ inputs.rust-feature-sets }}
+          DOCS: ${{ inputs.rust-docs }}
+        run: |
+          set -euo pipefail
+          rust=$(jq -cn --argjson platforms "$PLATFORMS" --arg profiles "$PROFILES" --arg sets "$SETS" --arg docs "$DOCS" '
+            ([$profiles | splits("\\s+")] | map(select(. != ""))) as $profiles
+            | if ($profiles | length) == 0 then error("rust-profiles is empty") else . end
+            | ($sets | gsub("\\s"; "") != "" or $docs == "true") as $extra
+            | [$platforms[] as $platform
+               | ($profiles[] | $platform + {unit: ., kind: "profile"}),
+                 (if $extra and $platform.platform == $platforms[0].platform then $platform + {unit: "sets", kind: "sets"} else empty end)]')
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
 
   rust:
-    name: Build Rust (${{ matrix.platform }})
+    name: Build Rust (${{ matrix.platform }}, ${{ matrix.unit }})
     needs: plan
     if: inputs.build-rust && needs.plan.outputs.skip != 'true'
     runs-on: ${{ matrix.runner }}
@@ -178,7 +199,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.platforms) }}
+        include: ${{ fromJSON(needs.plan.outputs.rust) }}
     defaults:
       run:
         shell: bash
@@ -203,12 +224,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ${{ inputs.rust-directory }}
-          key: build-rust-${{ matrix.platform }}
+          key: build-rust-${{ matrix.platform }}-${{ matrix.unit }}
       # Before the build, so that what is built is newer than the sources.
       - uses: nercone-dev/workflows/actions/stamp@main
-      - name: Build every profile
+      - name: Build the profile
+        if: matrix.kind == 'profile'
         env:
-          PROFILES: ${{ inputs.rust-profiles }}
+          BUILD_PROFILE: ${{ matrix.unit }}
           CLIPPY: ${{ inputs.rust-clippy }}
           CLIPPY_ARGS: ${{ inputs.rust-clippy-args }}
         run: |
@@ -216,17 +238,13 @@ jobs:
           # No incremental data: it is large, and a restored copy is never used.
           export CARGO_INCREMENTAL=0
           # Word splitting of the argument lists is intended.
-          for profile in $PROFILES; do
-            echo "::group::$profile"
-            cargo build --workspace --all-targets --locked --profile "$profile" $RUST_FEATURES
-            if [ "$CLIPPY" = true ]; then
-              cargo clippy --workspace --all-targets --locked --profile "$profile" $RUST_FEATURES -- $CLIPPY_ARGS
-            fi
-            echo "::endgroup::"
-          done
-      # What test-rust-features builds, once for the first platform.
+          cargo build --workspace --all-targets --locked --profile "$BUILD_PROFILE" $RUST_FEATURES
+          if [ "$CLIPPY" = true ]; then
+            cargo clippy --workspace --all-targets --locked --profile "$BUILD_PROFILE" $RUST_FEATURES -- $CLIPPY_ARGS
+          fi
+      # What test-rust-features and test-rust-docs build, with the profile of the tests.
       - name: Build every feature set
-        if: inputs.rust-feature-sets != '' && matrix.platform == fromJSON(needs.plan.outputs.primary).platform
+        if: matrix.kind == 'sets' && inputs.rust-feature-sets != ''
         env:
           PROFILES: ${{ inputs.rust-profiles }}
           SETS: ${{ inputs.rust-feature-sets }}
@@ -247,7 +265,7 @@ jobs:
             echo "::endgroup::"
           done <<< "$SETS"
       - name: Build the documentation
-        if: inputs.rust-docs && matrix.platform == fromJSON(needs.plan.outputs.primary).platform
+        if: matrix.kind == 'sets' && inputs.rust-docs
         env:
           PROFILES: ${{ inputs.rust-profiles }}
           RUSTDOCFLAGS: -D warnings
@@ -267,7 +285,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - uses: nercone-dev/workflows/actions/pack@main
         with:
-          name: build-rust-${{ matrix.platform }}
+          name: build-rust-${{ matrix.platform }}-${{ matrix.unit }}
           paths: ${{ steps.paths.outputs.paths }}
 
   python:

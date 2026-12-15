@@ -9,9 +9,14 @@ What is prepared is the environment, not the product:
 
 | Artifact | Made by | Contents | Used by |
 |---|---|---|---|
-| `build-rust-PLATFORM` | `build-rust` | The Cargo target directory and the downloaded crates, with every profile built | `test-rust`, `test-rust-features`, `test-rust-docs`, `test-ffi`, `test-python` (`python-native`), `build-rust`, `build-rust-docs`, `build-python` (native), `publish-rust`, `bench-rust` |
+| `build-rust-PLATFORM-PROFILE` | `build-rust` | The Cargo target directory and the downloaded crates built with that profile (`dev`, `release`), including `cargo clippy` |
+| `build-rust-PLATFORM-sets` | `build-rust` | What the feature sets and the documentation build, on the first platform only | `test-rust`, `test-rust-features`, `test-rust-docs`, `test-ffi`, `test-python` (`python-native`), `build-rust`, `build-rust-docs`, `build-python` (native), `publish-rust`, `bench-rust` |
 | `build-python-VERSION[-opensslLINE]-PLATFORM` | `build-python` | Python, uv's cache and the project's `.venv` | `test-python`, `bench-python` |
 | `build-android` | `build-android` | The target directory of the Android crates, Gradle's caches and the build output of the modules | `test-android`, `build-android` |
+
+A job unpacks only the artifacts it needs: the tests the one of their profile, `test-rust-features` and
+`test-rust-docs` that and the `sets` one, a release build the one of its profile. The artifacts of a
+platform overlay one another in the same target directory.
 
 Artifacts are kept for a day, which is enough for the run and its re-runs. A job that does
 not find its artifact (the Build was not run, failed on an experimental platform, or a
@@ -55,7 +60,7 @@ The common inputs ([README.md](README.md#common-inputs)) work as in the other wo
 | Input | Default | |
 |---|---|---|
 | `build-rust` | `false` | Build on every platform, in `rust-directory` |
-| `rust-profiles` | `dev` | Cargo profiles, separated by spaces. The first is the tests' profile (`rust-profile` of `test.yml`), the others the release's (`rust-profile` of `release.yml`, usually `release`) |
+| `rust-profiles` | `dev` | Cargo profiles, separated by spaces; each is a job of its own, and they run side by side. The first is the tests' profile (`rust-profile` of `test.yml`), the others the release's (`rust-profile` of `release.yml`, usually `release`) |
 | `rust-features` | `--all-features` | Given to every cargo command |
 | `rust-feature-sets` | | As in `test.yml`; built on the first platform with the first profile, so `test-rust-features` finds them built |
 | `rust-clippy` | `true` | Also `cargo clippy`, which makes artifacts of its own |
