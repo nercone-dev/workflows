@@ -15,7 +15,7 @@ On every platform, in `rust-directory`: `cargo fmt --all --check`, then
 | Input | Default | |
 |---|---|---|
 | `rust-directory` | `.` | The Cargo workspace or package |
-| `rust-profile` | `dev` | `release` from a release gate tests what is shipped |
+| `rust-profile` | `dev` | `release` from a release gate tests what is shipped (the Build prepares it: `rust-profiles` of [build.md](build.md)) |
 | `rust-features` | `--all-features` | Given to every cargo command of every Rust job |
 | `rust-fmt` | `true` | `false` skips `cargo fmt` |
 | `rust-clippy` | `true` | `false` skips `cargo clippy` |

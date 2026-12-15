@@ -3,10 +3,11 @@
 Why the shared workflows look the way they do, and what was considered and set aside.
 How to use them is in [docs/](../docs/README.md).
 
-## Three workflows, jobs switched by inputs
+## Workflows, jobs switched by inputs
 
-There is one `test.yml`, one `release.yml` and one `bench.yml`, and every job in them is
-off until the input of the same name is `true`. Each job does one thing for one kind of
+There is one `build.yml`, one `test.yml`, one `release.yml` and one `bench.yml` (and
+`fuzz.yml`, `plan.yml`), and every job in them is off until the input of the same name
+is `true`. Each job does one thing for one kind of
 project (`test-rust`, `build-python`, `publish-docker`), and its inputs say where the
 sources are and what differs between projects.
 
@@ -24,6 +25,68 @@ sources are and what differs between projects.
 Several projects in one repository (fwid's Python package and its Lython port) call
 `test.yml` once each, rather than `test.yml` taking a list of projects, so each call keeps
 the simple inputs.
+
+## Build before the tests
+
+Every job of `test.yml`, `release.yml` and `bench.yml` used to prepare its own environment:
+install the toolchain, compile the dependencies of the Rust workspace (a native one such as
+BoringSSL takes minutes), create the Python environment, fetch Gradle's dependencies. A
+push ran that preparation once per platform for `test-rust`, again for `test-rust-features`,
+`test-rust-docs`, `test-ffi` and `test-python`, and a release ran it again for every
+build job. `build.yml` does it once for each combination the later jobs use, in parallel
+per platform, and uploads the result as an artifact; the later jobs unpack it. Jobs that
+share an artifact differ only in what they do on top of it.
+
+**Artifacts, not caches.** `actions/cache` (and so Swatinem's rust-cache) is keyed by a hash
+and filled when a job *ends*: jobs that start together, as these do, all miss. An artifact
+belongs to the run and exists when the Build job has finished, which is exactly the order
+the jobs run in; and a failed Build stops what would have run on a broken base. rust-cache
+stays in the Build jobs (and is the fallback of the others), so that the next run's Build
+starts warm.
+
+**The environment, not the product.** What is packed is the target directory with
+dependencies and the downloaded crates, the virtual environment, Gradle's state; not the
+tests' or the release's binaries. A release writes the version into the workspace crates
+before it builds, so a finished binary of the tests could not be reused anyway, while the
+dependencies, nearly all the time, can. The toolchains and the small prebuilt tools
+(cargo-hack, cargo-deny) are installed as before: unpacking hundreds of megabytes costs
+about what downloading them does. *Set aside:* packing `~/.rustup`.
+
+**Modification times.** Cargo decides that a workspace crate is up to date by comparing the
+time of its sources with the time of the build, and a checkout made by another job has the
+time of that checkout. Unpacked as it is, the target directory therefore rebuilds every
+crate of the workspace (measured with a two-crate workspace: the dependency is `Fresh`, the
+crate `Dirty`). `actions/stamp` sets the time of every tracked file to the time of its
+commit, before the Build builds and after a job unpacks; then the same commit is older than
+its build, and the build is `Fresh`. Gradle compares content, so it needs no more than the
+Cargo built through it does. The archive keeps the modification times (`tar`), which
+`actions/upload-artifact` alone would not (it zips), and is compressed with zstd, so the
+artifact is uploaded without further compression. Paths are absolute and the archive is
+extracted with `-P`: Cargo's fingerprints and the virtual environment's scripts contain
+the paths, which are the same on every runner of a platform. *Set aside:* `cargo
+nextest archive`, which packs test binaries but not the dependencies of the other jobs,
+and touching the *target* directory instead of the sources, which would make stale builds
+look fresh.
+
+**A separate workflow, called by the caller.** `test.yml` could have started the Build
+itself. The caller does it instead (`build.yml`, then `test.yml` with `build: true`) because
+one Build serves the tests and the release of a run (the caller's `release.yml` calls its
+`test.yml`, and the release then unpacks what the test's Build made), and because a job of a
+reusable workflow cannot be told from outside to wait for another call's job. The cost is
+that a caller repeats the inputs that say what is built (`platforms`, `apt-packages`,
+`python-versions`): they must agree, since an environment is only valid on the runner and
+with the system packages it was made with.
+
+**Optional and tolerant.** `build` is off by default, so every caller keeps working
+unchanged, and a job that finds no artifact (the Build was off, an experimental platform
+failed, a re-run came after the one-day retention) prepares for itself as it did. The
+download step of a missing artifact fails and is allowed to (`continue-on-error`): asking
+whether the artifact exists first needs `actions: read`, which no caller grants (see "No
+permissions in the shared workflows"). The cost is an error annotation on that step.
+
+**What is left out**, and why, is in [docs/build.md](../docs/build.md): Miri (nightly
+builds everything again), every feature alone (different units per feature, and
+partitions that run side by side), Docker (buildx already shares layers).
 
 ## cargo-deny, feature sets and fuzzing
 
@@ -318,3 +381,25 @@ Scheduled builds exist to pick up Debian's updates; without a changing build arg
 layer cache would keep the old packages, so `docker-debian-suite` passes the state of the
 archive (a hash of its package index and of its security updates) as
 `<SUITE>_PACKAGES_VERSION`, the name the Dockerfiles of nercone-infra already use.
+
+## Targets and the plan of a release
+
+`rust-targets` (`release.yml`) and `rust-target-checks` (`test.yml`) take the same kind of
+line, `PLATFORM TARGET [ARGUMENTS]`, and fail on a platform that is not built or tested, so
+that a typo cannot turn a build off. The first came from VirtualCUBE, which built a static
+(musl) guest agent in a job of its own for each architecture: the build is the same
+`cargo build`, only for another target, and the platform's own runner is the right host for
+it. It is a step of `build-rust` rather than a matrix over targets, which would repeat the
+setup of every platform per target.
+
+`plan.yml` is the `plan` job that every caller's `release.yml` wrote around
+`actions/release`, as a shared workflow. A caller that needs more (VirtualCUBE uses the
+tag and version in its own jobs) can still write its own.
+
+What stays in the repositories because it is about one project: soyokaze's conformance
+suites (h2spec, Autobahn, interoperability with nginx and curl), VirtualCUBE's Qt window,
+its Windows driver and installer and the guest tools CD, and nercone-infra/openssl's build
+of OpenSSL itself. Each is a build or a test of something only that project has; a shared
+input for any of them would be a hook in disguise (see "Workflows, jobs switched by
+inputs"), and the parts they have in common with other projects (checkout, toolchain,
+packages, artifacts) are already shared.

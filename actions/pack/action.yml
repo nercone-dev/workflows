@@ -1,0 +1,68 @@
+name: Pack
+description: >-
+  Packs directories into one compressed archive, keeping their modification times, and
+  uploads it as an artifact of the run. A later job of the run unpacks it at the same
+  paths with actions/unpack.
+
+inputs:
+  name:
+    description: The artifact's name.
+    required: true
+  paths:
+    description: >-
+      Absolute directories or files, one per line. One that does not exist is left out.
+    required: true
+  exclude:
+    description: Patterns of what is left out of the archive, one per line (such as "*/incremental").
+    default: ""
+  retention-days:
+    description: Days the artifact is kept. A run that is re-run later than that finds none and builds for itself.
+    default: "1"
+
+runs:
+  using: composite
+  steps:
+    - name: Pack
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        PATHS: ${{ inputs.paths }}
+        EXCLUDE: ${{ inputs.exclude }}
+      run: |
+        set -euo pipefail
+        out="$RUNNER_TEMP/pack-$NAME"
+        rm -rf "$out"
+        mkdir -p "$out"
+        list="$out.list"
+        : > "$list"
+        while IFS= read -r path; do
+          [ -n "$(printf '%s' "$path" | tr -d '[:space:]')" ] || continue
+          # On Windows the paths of the job are written as C:\... .
+          if command -v cygpath > /dev/null; then path="$(cygpath -u "$path")"; fi
+          if [ -e "$path" ]; then
+            printf '%s\n' "$path" >> "$list"
+          else
+            echo "::notice::$path does not exist; it is not packed"
+          fi
+        done <<< "$PATHS"
+        [ -s "$list" ] || { echo "::error::nothing to pack for $NAME"; exit 1; }
+        excludes=()
+        while IFS= read -r pattern; do
+          [ -n "$(printf '%s' "$pattern" | tr -d '[:space:]')" ] || continue
+          excludes+=("--exclude=$pattern")
+        done <<< "$EXCLUDE"
+        # -P keeps the leading "/", so the archive unpacks at the same paths.
+        if command -v zstd > /dev/null; then
+          tar -P ${excludes[@]+"${excludes[@]}"} -T "$list" -cf - | zstd -q -3 -T0 > "$out/$NAME.tar.zst"
+        else
+          tar -P --force-local ${excludes[@]+"${excludes[@]}"} -T "$list" -czf "$out/$NAME.tar.gz"
+        fi
+        ls -l "$out"
+    - uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ runner.temp }}/pack-${{ inputs.name }}
+        retention-days: ${{ inputs.retention-days }}
+        # Already compressed.
+        compression-level: 0
+        if-no-files-found: error

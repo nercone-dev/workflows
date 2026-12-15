@@ -1,0 +1,393 @@
+name: Build
+
+# Prepares what the jobs of test.yml, release.yml and bench.yml of the same run
+# would each prepare for themselves: the compiled dependencies of a Rust workspace,
+# the Python environment, the Gradle and Rust build of an Android application. It
+# builds every combination those jobs use and uploads each as an artifact; they
+# unpack it instead of building again (their `build` input). Each job is off until its
+# input of the same name is true. docs/build.md lists the inputs and the artifacts,
+# and .docs/design.md says why the workflows are split this way.
+
+on:
+  workflow_call:
+    inputs:
+      # Where the jobs run.
+      platforms:
+        description: Platforms that must pass, separated by spaces (docs/platforms.md).
+        type: string
+        default: linux-x86_64
+      experimental-platforms:
+        description: Platforms that run but may fail without failing the workflow.
+        type: string
+        default: ""
+      lfs:
+        description: Check out Git LFS files.
+        type: boolean
+        default: false
+      submodules:
+        description: Check out submodules ("true", or "recursive" for nested ones); actions/checkout's input.
+        type: string
+        default: "false"
+      apt-packages:
+        description: System packages for Ubuntu runners, separated by spaces.
+        type: string
+        default: ""
+      brew-packages:
+        description: System packages for macOS runners, separated by spaces.
+        type: string
+        default: ""
+      choco-packages:
+        description: System packages for Windows runners, separated by spaces.
+        type: string
+        default: ""
+
+      # Rust.
+      build-rust:
+        description: >-
+          Build the dependencies and the workspace for every platform and profile, and upload
+          them as build-rust-PLATFORM.
+        type: boolean
+        default: false
+      rust-directory:
+        description: The directory of the Cargo workspace or package.
+        type: string
+        default: "."
+      rust-profiles:
+        description: >-
+          Cargo profiles to build, separated by spaces. The first is the profile of the tests
+          (rust-profile of test.yml), the others those of the release (rust-profile of release.yml).
+        type: string
+        default: dev
+      rust-features:
+        description: Feature arguments given to every cargo command.
+        type: string
+        default: --all-features
+      rust-feature-sets:
+        description: >-
+          Feature arguments, one set per line, as rust-feature-sets of test.yml. They are built
+          on the first platform with the first profile.
+        type: string
+        default: ""
+      rust-clippy:
+        description: Also check with cargo clippy, which makes artifacts of its own.
+        type: boolean
+        default: true
+      rust-clippy-args:
+        description: Arguments after "--" of cargo clippy.
+        type: string
+        default: -D warnings
+      rust-docs:
+        description: Also build the documentation (cargo doc) on the first platform, with the first profile.
+        type: boolean
+        default: false
+
+      # Python.
+      build-python:
+        description: >-
+          Create the virtual environment of every platform, Python version and OpenSSL version, and
+          upload it as build-python-VERSION[-OPENSSL]-PLATFORM.
+        type: boolean
+        default: false
+      python-directory:
+        description: The directory of pyproject.toml.
+        type: string
+        default: "."
+      python-versions:
+        description: Python versions, separated by spaces.
+        type: string
+        default: "3.14"
+      python-platforms:
+        description: Platforms of build-python, separated by spaces, each one of platforms. Empty means every platform.
+        type: string
+        default: ""
+      openssl-versions:
+        description: >-
+          OpenSSL version lines, separated by spaces, as openssl-versions of test.yml. Empty uses
+          the runner's OpenSSL.
+        type: string
+        default: ""
+      openssl-repository:
+        description: The repository prebuilt OpenSSL is downloaded from.
+        type: string
+        default: nercone-rear/openssl
+      openssl-variable:
+        description: Extra environment variable that receives the OpenSSL library directory.
+        type: string
+        default: ""
+
+      # Android.
+      build-android:
+        description: Build the Android application with Gradle on the first platform and upload it as build-android.
+        type: boolean
+        default: false
+      android-ndk:
+        description: The NDK version (required by build-android).
+        type: string
+        default: ""
+      android-java:
+        description: The Java version Gradle runs on.
+        type: string
+        default: "21"
+      android-rust-targets:
+        description: Rust targets the application's native code is built for, separated by spaces.
+        type: string
+        default: aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      android-build-tasks:
+        description: Gradle tasks and options that build everything the tests and the release use.
+        type: string
+        default: :app:assembleDebug :app:assembleRelease --stacktrace
+      android-rust-directory:
+        description: The directory of the Cargo workspace the Android build compiles.
+        type: string
+        default: "."
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  RUST_FEATURES: ${{ inputs.rust-features }}
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      platforms: ${{ steps.plan.outputs.platforms }}
+      primary: ${{ steps.plan.outputs.primary }}
+      python: ${{ steps.plan.outputs.python }}
+      skip: ${{ steps.plan.outputs.skip }}
+    steps:
+      - id: plan
+        uses: nercone-dev/workflows/actions/plan@main
+        with:
+          platforms: ${{ inputs.platforms }}
+          experimental-platforms: ${{ inputs.experimental-platforms }}
+          python-versions: ${{ inputs.python-versions }}
+          python-platforms: ${{ inputs.python-platforms }}
+          openssl-versions: ${{ inputs.openssl-versions }}
+
+  rust:
+    name: Build Rust (${{ matrix.platform }})
+    needs: plan
+    if: inputs.build-rust && needs.plan.outputs.skip != 'true'
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.experimental }}
+    # See .docs/design.md, "macOS runner queue".
+    concurrency:
+      group: ${{ matrix.runner == 'macos-latest' && 'runner-macos-latest' || format('{0}-{1}-{2}-{3}', github.run_id, github.job, strategy.job-index, inputs.rust-directory) }}
+      queue: max
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.platforms) }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.rust-directory }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A tag by name; see test.yml.
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
+          lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
+          persist-credentials: false
+      - uses: nercone-dev/workflows/actions/setup@main
+        with:
+          apt-packages: ${{ inputs.apt-packages }}
+          brew-packages: ${{ inputs.brew-packages }}
+          choco-packages: ${{ inputs.choco-packages }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      # Makes this job fast on the next run; the artifact is for the jobs of this one.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.rust-directory }}
+          key: build-rust-${{ matrix.platform }}
+      # Before the build, so that what is built is newer than the sources.
+      - uses: nercone-dev/workflows/actions/stamp@main
+      - name: Build every profile
+        env:
+          PROFILES: ${{ inputs.rust-profiles }}
+          CLIPPY: ${{ inputs.rust-clippy }}
+          CLIPPY_ARGS: ${{ inputs.rust-clippy-args }}
+        run: |
+          set -euo pipefail
+          # No incremental data: it is large, and a restored copy is never used.
+          export CARGO_INCREMENTAL=0
+          # Word splitting of the argument lists is intended.
+          for profile in $PROFILES; do
+            echo "::group::$profile"
+            cargo build --workspace --all-targets --locked --profile "$profile" $RUST_FEATURES
+            if [ "$CLIPPY" = true ]; then
+              cargo clippy --workspace --all-targets --locked --profile "$profile" $RUST_FEATURES -- $CLIPPY_ARGS
+            fi
+            echo "::endgroup::"
+          done
+      # What test-rust-features builds, once for the first platform.
+      - name: Build every feature set
+        if: inputs.rust-feature-sets != '' && matrix.platform == fromJSON(needs.plan.outputs.primary).platform
+        env:
+          PROFILES: ${{ inputs.rust-profiles }}
+          SETS: ${{ inputs.rust-feature-sets }}
+          CLIPPY: ${{ inputs.rust-clippy }}
+          CLIPPY_ARGS: ${{ inputs.rust-clippy-args }}
+        run: |
+          set -euo pipefail
+          export CARGO_INCREMENTAL=0
+          profile="${PROFILES%% *}"
+          while IFS= read -r set; do
+            [ -n "$(printf '%s' "$set" | tr -d '[:space:]')" ] || continue
+            echo "::group::$set"
+            cargo check --workspace --lib --locked --profile "$profile" $set
+            cargo build --workspace --all-targets --locked --profile "$profile" $set
+            if [ "$CLIPPY" = true ]; then
+              cargo clippy --workspace --all-targets --locked --profile "$profile" $set -- $CLIPPY_ARGS
+            fi
+            echo "::endgroup::"
+          done <<< "$SETS"
+      - name: Build the documentation
+        if: inputs.rust-docs && matrix.platform == fromJSON(needs.plan.outputs.primary).platform
+        env:
+          PROFILES: ${{ inputs.rust-profiles }}
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          export CARGO_INCREMENTAL=0
+          cargo doc --workspace --no-deps --locked --profile "${PROFILES%% *}" $RUST_FEATURES
+      - name: Name what is packed
+        id: paths
+        run: |
+          set -euo pipefail
+          {
+            echo "paths<<EOF"
+            cargo metadata --no-deps --format-version 1 | jq -r .target_directory | tr -d '\r'
+            echo "${CARGO_HOME:-$HOME/.cargo}/registry"
+            echo "${CARGO_HOME:-$HOME/.cargo}/git"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: nercone-dev/workflows/actions/pack@main
+        with:
+          name: build-rust-${{ matrix.platform }}
+          paths: ${{ steps.paths.outputs.paths }}
+
+  python:
+    name: Build Python ${{ matrix.python }}${{ matrix.openssl != '' && format(', OpenSSL {0}', matrix.openssl) || '' }} (${{ matrix.platform }})
+    needs: plan
+    if: inputs.build-python && needs.plan.outputs.skip != 'true'
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.experimental }}
+    # See .docs/design.md, "macOS runner queue".
+    concurrency:
+      group: ${{ matrix.runner == 'macos-latest' && 'runner-macos-latest' || format('{0}-{1}-{2}-{3}', github.run_id, github.job, strategy.job-index, inputs.python-directory) }}
+      queue: max
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.python) }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.python-directory }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A tag by name; see test.yml.
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
+          lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
+          persist-credentials: false
+      - uses: nercone-dev/workflows/actions/setup@main
+        with:
+          apt-packages: ${{ inputs.apt-packages }}
+          brew-packages: ${{ inputs.brew-packages }}
+          choco-packages: ${{ inputs.choco-packages }}
+      - if: matrix.openssl != ''
+        uses: nercone-dev/workflows/actions/openssl@main
+        with:
+          version: ${{ matrix.openssl }}
+          repository: ${{ inputs.openssl-repository }}
+          variable: ${{ inputs.openssl-variable }}
+      - id: uv
+        uses: nercone-dev/workflows/actions/uv@main
+        with:
+          python-version: ${{ matrix.python }}
+          directory: ${{ inputs.python-directory }}
+          pack: true
+      # The dependencies only: the project is installed by the job that tests it, from its own sources.
+      - name: Create the environment
+        run: |
+          set -euo pipefail
+          if [ -f uv.lock ]; then
+            uv sync --locked --no-install-project
+          else
+            uv sync --no-install-project
+          fi
+      - uses: nercone-dev/workflows/actions/pack@main
+        with:
+          name: build-python-${{ matrix.python }}${{ matrix.openssl != '' && format('-openssl{0}', matrix.openssl) || '' }}-${{ matrix.platform }}
+          paths: ${{ steps.uv.outputs.paths }}
+
+  android:
+    name: Build Android
+    needs: plan
+    if: inputs.build-android && needs.plan.outputs.skip != 'true'
+    runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the inputs
+        env:
+          NDK: ${{ inputs.android-ndk }}
+        run: '[ -n "$NDK" ] || { echo "::error::build-android needs android-ndk"; exit 1; }'
+      - uses: actions/checkout@v7
+        with:
+          # A tag by name; see test.yml.
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
+          lfs: ${{ inputs.lfs }}
+          submodules: ${{ inputs.submodules }}
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.android-java }}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Add the Rust targets
+        env:
+          TARGETS: ${{ inputs.android-rust-targets }}
+        run: rustup target add $TARGETS
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.android-rust-directory }}
+          key: build-android
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools ndk;${{ inputs.android-ndk }}
+      - uses: gradle/actions/setup-gradle@v6
+      - uses: nercone-dev/workflows/actions/stamp@main
+      - uses: nercone-dev/workflows/actions/gradle@main
+        with:
+          tasks: ${{ inputs.android-build-tasks }}
+      - name: Name what is packed
+        id: paths
+        working-directory: ${{ inputs.android-rust-directory }}
+        run: |
+          set -euo pipefail
+          {
+            echo "paths<<EOF"
+            cargo metadata --no-deps --format-version 1 | jq -r .target_directory | tr -d '\r'
+            echo "${CARGO_HOME:-$HOME/.cargo}/registry"
+            echo "${CARGO_HOME:-$HOME/.cargo}/git"
+            echo "$HOME/.gradle/caches"
+            echo "$HOME/.gradle/wrapper"
+            # What Gradle made in the project: its own state and the output of every module.
+            echo "$GITHUB_WORKSPACE/.gradle"
+            echo "$GITHUB_WORKSPACE/.kotlin"
+            echo "$GITHUB_WORKSPACE/build"
+            for directory in "$GITHUB_WORKSPACE"/*/build; do echo "$directory"; done
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: nercone-dev/workflows/actions/pack@main
+        with:
+          name: build-android
+          paths: ${{ steps.paths.outputs.paths }}

@@ -24,6 +24,12 @@ on:
         description: Check out submodules ("true", or "recursive" for nested ones); actions/checkout's input.
         type: string
         default: "false"
+      build:
+        description: >-
+          The run has a Build workflow (build.yml) before this one: its jobs unpack what it built
+          instead of building it (docs/build.md). One that finds nothing builds for itself.
+        type: boolean
+        default: false
       apt-packages:
         description: System packages for Ubuntu runners, separated by spaces.
         type: string
@@ -395,8 +401,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: nercone-dev/workflows/actions/rust-cache@main
         with:
+          build: ${{ inputs.build }}
+          name: build-rust-${{ matrix.platform }}
           workspaces: ${{ inputs.rust-directory }}
           key: test-rust-${{ matrix.platform }}
       - name: cargo fmt
@@ -499,8 +507,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: nercone-dev/workflows/actions/rust-cache@main
         with:
+          build: ${{ inputs.build }}
+          name: build-rust-${{ fromJSON(needs.plan.outputs.primary).platform }}
           workspaces: ${{ inputs.rust-directory }}
           key: test-rust-features-${{ strategy.job-index }}
       - if: inputs.rust-each-feature
@@ -602,8 +612,10 @@ jobs:
           brew-packages: ${{ inputs.brew-packages }}
           choco-packages: ${{ inputs.choco-packages }}
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: nercone-dev/workflows/actions/rust-cache@main
         with:
+          build: ${{ inputs.build }}
+          name: build-rust-${{ fromJSON(needs.plan.outputs.primary).platform }}
           workspaces: ${{ inputs.rust-directory }}
           key: test-rust-docs
       - name: cargo doc
@@ -675,8 +687,11 @@ jobs:
       - if: inputs.ffi-build-command == ''
         uses: dtolnay/rust-toolchain@stable
       - if: inputs.ffi-build-command == ''
-        uses: Swatinem/rust-cache@v2
+        uses: nercone-dev/workflows/actions/rust-cache@main
         with:
+          # The Build prepares rust-directory only.
+          build: ${{ inputs.build && inputs.ffi-directory == '' }}
+          name: build-rust-${{ matrix.platform }}
           workspaces: ${{ inputs.ffi-directory || inputs.rust-directory }}
           key: test-ffi-${{ matrix.platform }}
       # The headers do not depend on the platform, so they are checked on the first.
@@ -783,8 +798,10 @@ jobs:
       - if: inputs.python-native
         uses: dtolnay/rust-toolchain@stable
       - if: inputs.python-native
-        uses: Swatinem/rust-cache@v2
+        uses: nercone-dev/workflows/actions/rust-cache@main
         with:
+          build: ${{ inputs.build }}
+          name: build-rust-${{ matrix.platform }}
           workspaces: ${{ inputs.rust-directory }}
           key: test-python-${{ matrix.platform }}
       - name: Build the Rust library
@@ -804,9 +821,11 @@ jobs:
           version: ${{ matrix.openssl }}
           repository: ${{ inputs.openssl-repository }}
           variable: ${{ inputs.openssl-variable }}
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: nercone-dev/workflows/actions/uv@main
         with:
           python-version: ${{ matrix.python }}
+          directory: ${{ inputs.python-directory }}
+          artifact: ${{ inputs.build && format('build-python-{0}{1}-{2}', matrix.python, matrix.openssl != '' && format('-openssl{0}', matrix.openssl) || '', matrix.platform) || '' }}
       - name: Check the lock file
         run: if [ -f uv.lock ]; then uv lock --check; else echo "no uv.lock"; fi
       - name: Build the package
@@ -942,6 +961,13 @@ jobs:
         with:
           packages: platform-tools ndk;${{ inputs.android-ndk }}
       - uses: gradle/actions/setup-gradle@v6
+      - id: unpack
+        if: inputs.build
+        uses: nercone-dev/workflows/actions/unpack@main
+        with:
+          name: build-android
+      - if: steps.unpack.outputs.restored == 'true'
+        uses: nercone-dev/workflows/actions/stamp@main
       - uses: nercone-dev/workflows/actions/gradle@main
         with:
           tasks: ${{ inputs.android-test-tasks }}

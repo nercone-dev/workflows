@@ -4,6 +4,7 @@ A repository calls the shared workflows from its own `.github/workflows/`:
 
 | File in the repository | Triggers | Calls |
 |---|---|---|
+| `build.yml` | the same as `test.yml`, as its first job | `build.yml`, then `test.yml` with `build: true` |
 | `test.yml` | push to `main`, pull requests, `workflow_dispatch`, `workflow_call` | `test.yml` (and any job of its own, such as a conformance suite) |
 | `release.yml` | a pushed `v*` tag and a published release (or, for Docker images, pushes to `main` and a schedule) | its own `test.yml`, then `release.yml` |
 | `bench.yml` | `workflow_dispatch` (only where there are benchmarks) | `bench.yml` |
@@ -22,6 +23,7 @@ jobs:
 The pages:
 
 - [platforms.md](platforms.md): the platform names the `platforms` inputs take.
+- [build.md](build.md): `build.yml`, and which artifacts it makes.
 - [test.md](test.md): `test.yml`.
 - [release.md](release.md): `release.yml`, the secrets, and how a release runs.
 - [bench.md](bench.md): `bench.yml`.
@@ -36,6 +38,7 @@ Every workflow takes these:
 |---|---|---|
 | `platforms` | `linux-x86_64` | Platforms that must pass, separated by spaces ([platforms.md](platforms.md)). Jobs that run once use the first. |
 | `experimental-platforms` | | Platforms that run but may fail without failing the workflow |
+| `build` | `false` | `test.yml`, `release.yml` and `bench.yml` only: the run has a Build ([build.md](build.md)); unpack its artifacts instead of preparing them |
 | `lfs` | `false` | Check out Git LFS files |
 | `submodules` | `false` | Check out submodules: `true`, or `recursive` for nested ones |
 | `apt-packages` | | System packages for Ubuntu runners |

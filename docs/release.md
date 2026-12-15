@@ -43,6 +43,8 @@ jobs:
       PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
 ```
 
+`plan.yml` is the same job as a shared workflow (`uses: nercone-dev/workflows/.github/workflows/plan.yml@main`; outputs `skip`, `tag`, `version`), for a caller that does not want to write it.
+
 The `plan` job of the caller decides before the tests whether this run is needed (see
 [README.md](README.md#release-triggers)): a run that another run handles, or a published
 prerelease, skips the tests and the release.
@@ -110,6 +112,7 @@ every platform, in `rust-directory`, then keeps the files of `rust-artifacts`.
 | `rust-profile` | `release` | |
 | `rust-features` | `--all-features` | |
 | `rust-build-args` | | For example `--lib` |
+| `rust-targets` | | Further targets, one `PLATFORM TARGET` per line (`linux-x86_64 x86_64-unknown-linux-musl`): built on that platform's runner after the native build, with the same arguments, into `target/TARGET/PROFILE`. A line for a platform that is not built fails the job. Put what the target needs in `apt-packages` and the like; `rust-artifacts` names the files |
 | `rust-artifacts` | | bash globs (extglob) relative to `rust-directory`; each must match a file. `target/release/libsoyokaze.@(so\|dylib)` matches the shared library of either OS |
 
 ## build-rust-docs

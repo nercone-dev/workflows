@@ -49,6 +49,12 @@ on:
         description: The base name of the release files. Empty is the repository name.
         type: string
         default: ""
+      build:
+        description: >-
+          The run has a Build workflow (build.yml) before this one: its jobs unpack what it built
+          instead of building it (docs/build.md). One that finds nothing builds for itself.
+        type: boolean
+        default: false
 
       # version
       version:
@@ -89,6 +95,13 @@ on:
         default: --all-features
       rust-build-args:
         description: Further arguments of cargo build, such as --lib.
+        type: string
+        default: ""
+      rust-targets:
+        description: >-
+          Further targets build-rust builds, one per line: a platform of platforms and a Rust target
+          (such as "linux-x86_64 x86_64-unknown-linux-musl"). Each is built on its platform's runner
+          after the native build, into target/TARGET/PROFILE (docs/release.md, "build-rust").
         type: string
         default: ""
       rust-artifacts:
@@ -461,14 +474,39 @@ jobs:
           brew-packages: ${{ inputs.brew-packages }}
           choco-packages: ${{ inputs.choco-packages }}
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: nercone-dev/workflows/actions/rust-cache@main
         with:
+          # Not on macOS: these jobs set MACOSX_DEPLOYMENT_TARGET, which the Build does not,
+          # and cargo's fingerprints do not include it.
+          build: ${{ inputs.build && matrix.os != 'macos' }}
+          name: build-rust-${{ matrix.platform }}
           workspaces: ${{ inputs.rust-directory }}
           key: build-rust-${{ matrix.platform }}
       - name: cargo build
         env:
           BUILD_ARGS: ${{ inputs.rust-build-args }}
         run: cargo build --locked --profile "$PROFILE" $RUST_FEATURES $BUILD_ARGS
+      - name: cargo build for further targets
+        if: inputs.rust-targets != ''
+        env:
+          BUILD_ARGS: ${{ inputs.rust-build-args }}
+          TARGETS: ${{ inputs.rust-targets }}
+          PLATFORM: ${{ matrix.platform }}
+          PLATFORMS: ${{ needs.plan.outputs.platforms }}
+        run: |
+          set -euo pipefail
+          while read -r platform target; do
+            [ -n "$platform" ] || continue
+            # A line naming a platform that is not built would never run.
+            printf '%s' "$PLATFORMS" | jq -e --arg p "$platform" 'any(.[]; .platform == $p)' > /dev/null \
+              || { echo "::error::rust-targets names $platform, which is not in platforms"; exit 1; }
+            [ -n "$target" ] || { echo "::error::rust-targets: \"$platform\" has no target"; exit 1; }
+            [ "$platform" = "$PLATFORM" ] || continue
+            rustup target add "$target"
+            echo "::group::$target"
+            cargo build --locked --profile "$PROFILE" --target "$target" $RUST_FEATURES $BUILD_ARGS
+            echo "::endgroup::"
+          done <<< "$TARGETS"
       - name: Collect the artifacts
         env:
           ARTIFACTS: ${{ inputs.rust-artifacts }}
@@ -513,8 +551,10 @@ jobs:
           brew-packages: ${{ inputs.brew-packages }}
           choco-packages: ${{ inputs.choco-packages }}
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: nercone-dev/workflows/actions/rust-cache@main
         with:
+          build: ${{ inputs.build }}
+          name: build-rust-${{ fromJSON(needs.plan.outputs.primary).platform }}
           workspaces: ${{ inputs.rust-directory }}
           key: build-rust-docs
       - name: cargo doc
@@ -574,8 +614,11 @@ jobs:
       - if: inputs.python-native-library != ''
         uses: dtolnay/rust-toolchain@stable
       - if: inputs.python-native-library != ''
-        uses: Swatinem/rust-cache@v2
+        uses: nercone-dev/workflows/actions/rust-cache@main
         with:
+          # Not in the manylinux container (other paths) and not on macOS (deployment target).
+          build: ${{ inputs.build && matrix.container == '' && matrix.os != 'macos' }}
+          name: build-rust-${{ matrix.platform }}
           workspaces: ${{ inputs.rust-directory }}
           key: build-python-${{ matrix.platform }}
       - name: Build the library into the package
@@ -647,6 +690,13 @@ jobs:
         with:
           packages: platform-tools ndk;${{ inputs.android-ndk }}
       - uses: gradle/actions/setup-gradle@v6
+      - id: unpack
+        if: inputs.build
+        uses: nercone-dev/workflows/actions/unpack@main
+        with:
+          name: build-android
+      - if: steps.unpack.outputs.restored == 'true'
+        uses: nercone-dev/workflows/actions/stamp@main
       - uses: nercone-dev/workflows/actions/gradle@main
         with:
           tasks: ${{ inputs.android-build-tasks }}
@@ -956,8 +1006,11 @@ jobs:
         with:
           apt-packages: ${{ inputs.apt-packages }}
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      # The first platform of the plan is not necessarily this runner's; the Linux x86_64 build is.
+      - uses: nercone-dev/workflows/actions/rust-cache@main
         with:
+          build: ${{ inputs.build }}
+          name: build-rust-linux-x86_64
           workspaces: ${{ inputs.rust-directory }}
           key: publish-rust
       - name: cargo publish
@@ -1064,6 +1117,7 @@ jobs:
       apt-packages: ${{ inputs.apt-packages }}
       brew-packages: ${{ inputs.brew-packages }}
       choco-packages: ${{ inputs.choco-packages }}
+      build: ${{ inputs.build }}
       bench-rust: ${{ inputs.bench-rust }}
       bench-python: ${{ inputs.bench-python }}
       rust-directory: ${{ inputs.rust-directory }}

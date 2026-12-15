@@ -1,0 +1,47 @@
+name: Unpack
+description: >-
+  Downloads an artifact made by actions/pack in this run and unpacks it at the paths it was
+  packed from. A run without that artifact (the build was off, or failed on an
+  experimental platform, or the run is a re-run after the artifact expired) is not an
+  error: the output tells the caller to prepare for itself.
+
+inputs:
+  name:
+    description: The artifact's name.
+    required: true
+
+outputs:
+  restored:
+    description: '"true" when the archive was unpacked, otherwise "false".'
+    value: ${{ steps.unpack.outputs.restored }}
+
+runs:
+  using: composite
+  steps:
+    # An artifact that does not exist fails this step; the run goes on.
+    - id: download
+      uses: actions/download-artifact@v8
+      continue-on-error: true
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ runner.temp }}/unpack-${{ inputs.name }}
+    - id: unpack
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        DOWNLOADED: ${{ steps.download.outcome }}
+      run: |
+        set -euo pipefail
+        if [ "$DOWNLOADED" != success ]; then
+          echo "::notice::no artifact $NAME in this run; preparing without it"
+          echo "restored=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        directory="$RUNNER_TEMP/unpack-$NAME"
+        if [ -f "$directory/$NAME.tar.zst" ]; then
+          zstd -dc "$directory/$NAME.tar.zst" | tar -P -xf -
+        else
+          tar -P --force-local -xzf "$directory/$NAME.tar.gz"
+        fi
+        rm -rf "$directory"
+        echo "restored=true" >> "$GITHUB_OUTPUT"

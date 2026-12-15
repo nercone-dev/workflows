@@ -1,0 +1,40 @@
+name: Rust cache
+description: >-
+  Prepares the build of a Rust job: the target directory and the downloaded crates
+  that the Build workflow made in this run, when it ran (build is true) and made them for
+  this platform; otherwise the cache of Swatinem/rust-cache, as the jobs had before.
+
+inputs:
+  build:
+    description: Whether the run has a Build workflow (build.yml).
+    default: "false"
+  name:
+    description: The artifact of the Build workflow, build-rust-PLATFORM.
+    default: ""
+  workspaces:
+    description: Swatinem/rust-cache's workspaces.
+    default: .
+  key:
+    description: Swatinem/rust-cache's key.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - id: unpack
+      if: inputs.build == 'true' && inputs.name != ''
+      uses: nercone-dev/workflows/actions/unpack@main
+      with:
+        name: ${{ inputs.name }}
+    # After the unpack, so that the sources are older than what was restored.
+    - if: steps.unpack.outputs.restored == 'true'
+      uses: nercone-dev/workflows/actions/stamp@main
+    # What rust-cache sets, and the Build built with: cargo's fingerprints include it.
+    - if: steps.unpack.outputs.restored == 'true'
+      shell: bash
+      run: echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
+    - if: steps.unpack.outputs.restored != 'true'
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: ${{ inputs.workspaces }}
+        key: ${{ inputs.key }}

@@ -1,0 +1,31 @@
+name: Plan
+
+# Decides, before the tests, whether a run for a release has anything to do: a run that
+# another run handles (the push of a tag whose release is published) or a published
+# prerelease has not. A caller's release.yml starts with this job instead of writing its own
+# around actions/release. docs/release.md shows it.
+
+on:
+  workflow_call:
+    outputs:
+      skip:
+        description: '"true" when another run handles this release, or it is a prerelease.'
+        value: ${{ jobs.plan.outputs.skip }}
+      tag:
+        description: The release tag of this run, or empty when the run is not for a release.
+        value: ${{ jobs.plan.outputs.tag }}
+      version:
+        description: The tag without its leading "v", or empty.
+        value: ${{ jobs.plan.outputs.version }}
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.release.outputs.skip }}
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - id: release
+        uses: nercone-dev/workflows/actions/release@main
