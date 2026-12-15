@@ -100,6 +100,13 @@ on:
         description: Arguments of cargo build, one set per line, each built for every target of rust-no-std-targets (required with it).
         type: string
         default: ""
+      rust-target-checks:
+        description: >-
+          Cross-target checks of test-rust, one per line: a platform of platforms, a Rust target and
+          the arguments of cargo clippy (such as "macos-aarch64 aarch64-apple-ios -p app"). Each line
+          runs on its platform's runner, after cargo test. Empty skips them.
+        type: string
+        default: ""
       test-rust-features:
         description: cargo check, cargo clippy and cargo test once per feature set of rust-feature-sets, and with rust-each-feature every feature alone, on the first platform.
         type: boolean
@@ -437,6 +444,29 @@ jobs:
               echo "::endgroup::"
             done <<< "$BUILDS"
           done
+
+      - name: Cross-target checks
+        if: inputs.rust-target-checks != ''
+        env:
+          CHECKS: ${{ inputs.rust-target-checks }}
+          PLATFORM: ${{ matrix.platform }}
+          PLATFORMS: ${{ needs.plan.outputs.platforms }}
+          CLIPPY_ARGS: ${{ inputs.rust-clippy-args }}
+        run: |
+          set -euo pipefail
+          while read -r platform target args; do
+            [ -n "$platform" ] || continue
+            # A line naming a platform that is not tested would never run.
+            printf '%s' "$PLATFORMS" | jq -e --arg p "$platform" 'any(.[]; .platform == $p)' > /dev/null \
+              || { echo "::error::rust-target-checks names $platform, which is not in platforms"; exit 1; }
+            [ -n "$target" ] || { echo "::error::rust-target-checks: \"$platform\" has no target"; exit 1; }
+            [ "$platform" = "$PLATFORM" ] || continue
+            rustup target add "$target"
+            echo "::group::$target: $args"
+            # Word splitting of the argument lists is intended.
+            cargo clippy --locked --profile "$PROFILE" --target "$target" $args -- $CLIPPY_ARGS
+            echo "::endgroup::"
+          done <<< "$CHECKS"
 
   test-rust-features:
     name: Test Rust Features ${{ matrix.partition }}

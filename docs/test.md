@@ -25,6 +25,7 @@ On every platform, in `rust-directory`: `cargo fmt --all --check`, then
 | `rust-msrv-args` | `--workspace --all-targets --locked --all-features` | Arguments of the MSRV check |
 | `rust-no-std-targets` | | Targets of the `no_std` check below; empty skips it |
 | `rust-no-std-builds` | | One set of `cargo build` arguments per line, required with the targets |
+| `rust-target-checks` | | Cross-target checks below, one per line; empty skips them |
 
 Two more checks run once, on the first platform, because they do not depend on it:
 
@@ -38,6 +39,15 @@ Two more checks run once, on the first platform, because they do not depend on i
   `thumbv7em-none-eabihf`) and every line of `rust-no-std-builds`,
   `cargo build --locked --target <target> <line>`. It fails when a dependency needs the
   standard library.
+
+**Cross-target checks** run on every platform, after the tests: for each line of
+`rust-target-checks` whose first word is the job's platform,
+`cargo clippy --locked --profile <rust-profile> --target <target> <arguments> -- <rust-clippy-args>`.
+A line is `<platform> <target> <arguments>`, such as
+`macos-aarch64 aarch64-apple-ios-sim -p app` or `linux-x86_64 aarch64-linux-android -p app`.
+They check code that only compiles for other targets (mobile, another operating system)
+with the runner that has its SDK. A line naming a platform that is not in `platforms`
+fails the job.
 
 ## test-rust-features
 

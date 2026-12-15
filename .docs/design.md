@@ -76,6 +76,18 @@ dependencies are fetched once. *Set aside:* a matrix over targets, which would r
 setup per target for builds that take seconds. Miri (`test-rust-miri`) stays a job of its
 own: it needs the nightly toolchain, and it is slow.
 
+**Cross-target checks.** A UI framework or an app has code that compiles only for other
+targets (iOS, Android, another desktop system), and building it needs the SDK of a runner
+that can host it: an Apple target needs macOS with Xcode, an Android target the NDK. So the
+checks are lines naming the platform whose runner runs each, and they are a step of
+`test-rust` on that runner, sharing its checkout, toolchain and cache. They run `cargo
+clippy`, which type-checks and lints without linking, since linking a mobile app needs the
+platform's packaging; building and packaging belong to the project. A line for a platform
+that is not tested fails rather than being skipped, so a typo cannot turn a check off.
+*Set aside:* a separate job with its own target matrix, which would repeat the setup of
+`test-rust` (system packages, toolchain, cache) per target; and `cargo build`, which
+cannot link most mobile targets without the platform's tools.
+
 **Every feature alone** (`rust-each-feature` of `test-rust-features`) uses cargo-hack rather
 than a script of the repository: a script would have to be copied into every project that
 wants the check. It is a switch of `test-rust-features`, which also tests the
