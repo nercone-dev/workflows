@@ -9,13 +9,14 @@ What is prepared is the environment, not the product:
 
 | Artifact | Made by | Contents | Used by |
 |---|---|---|---|
-| `build-rust-PLATFORM-PROFILE` | `build-rust` | The Cargo target directory and the downloaded crates built with that profile (`dev`, `release`), including `cargo clippy` |
-| `build-rust-PLATFORM-sets` | `build-rust` | What the feature sets and the documentation build, on the first platform only | `test-rust`, `test-rust-features`, `test-rust-docs`, `test-ffi`, `test-python` (`python-native`), `build-rust`, `build-rust-docs`, `build-python` (native), `publish-rust`, `bench-rust` |
+| `build-rust-PLATFORM-PROFILE` | `build-rust` | The Cargo target directory and the downloaded crates built with that profile. The first of `rust-profiles` (the tests') has everything, tests and `cargo clippy` included; the others (the release's) only what a release builds |
+| `build-rust-PLATFORM-sets` | `build-rust` | What the feature sets build and lint, on the first platform only |
+| `build-rust-PLATFORM-docs` | `build-rust` | What `cargo doc` builds, on the first platform only (`rust-docs`) | `test-rust`, `test-rust-features`, `test-rust-docs`, `test-ffi`, `test-python` (`python-native`), `build-rust`, `build-rust-docs`, `build-python` (native), `publish-rust`, `bench-rust` |
 | `build-python-VERSION[-opensslLINE]-PLATFORM` | `build-python` | Python, uv's cache and the project's `.venv` | `test-python`, `bench-python` |
 | `build-android` | `build-android` | The target directory of the Android crates, Gradle's caches and the build output of the modules | `test-android`, `build-android` |
 
-A job unpacks only the artifacts it needs: the tests the one of their profile, `test-rust-features` and
-`test-rust-docs` that and the `sets` one, a release build the one of its profile. The artifacts of a
+A job unpacks only the artifact it needs: the tests the one of their profile, `test-rust-features` the
+`sets` one, `test-rust-docs` the `docs` one, a release build the one of its profile. The artifacts of a
 platform overlay one another in the same target directory.
 
 Artifacts are kept for a day, which is enough for the run and its re-runs. A job that does
@@ -26,7 +27,10 @@ download step then logs a notice. Docker images are not prepared: `build-docker`
 
 ## Using it
 
-The caller's `test.yml` starts with the Build and tells the tests to use it. The inputs
+Every caller's `test.yml` starts with the Build and tells the tests to use it: Build, Test and
+Release are separate stages, and what the first prepares the others use.
+The Build makes the tests faster; it does not gate them (`if: ${{ !cancelled() }}` on the test job),
+so a Build that fails or waits for a scarce runner does not stop them from preparing for themselves. The inputs
 that say what is built are the same ones the tests and the release take.
 
 ```yaml
@@ -36,9 +40,11 @@ jobs:
     with:
       platforms: linux-x86_64 macos-aarch64
       build-rust: true
-      rust-profiles: dev release   # the tests' profile first, then the release's
+      # The tests' profile first; the release's only in a run for a release.
+      rust-profiles: ${{ (github.ref_type == 'tag' || github.event_name == 'release') && 'dev release' || 'dev' }}
   test:
     needs: build
+    if: ${{ !cancelled() }}
     uses: nercone-dev/workflows/.github/workflows/test.yml@main
     with:
       platforms: linux-x86_64 macos-aarch64
@@ -49,6 +55,9 @@ jobs:
 The caller's `release.yml` calls its `test.yml`, so the Build of that run is the one the
 release uses: give `release.yml` `build: true` too. A release run that has no Build
 (`release.yml` called alone, say for Docker images on a schedule) just prepares for itself.
+
+Leave macOS platforms out of the Build's `platforms`: GitHub's macOS runners are scarce, and a Build
+that waits for one delays everything after it. Their jobs find no artifact and prepare for themselves.
 
 Run the Build with the same `platforms`, `apt-packages` and the like as the jobs that use
 it: an environment is only valid on the runner and with the system packages it was made with.

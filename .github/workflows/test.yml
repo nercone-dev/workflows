@@ -510,7 +510,7 @@ jobs:
       - uses: nercone-dev/workflows/actions/rust-cache@main
         with:
           build: ${{ inputs.build }}
-          name: ${{ format('build-rust-{0}-{{{1},sets}}', fromJSON(needs.plan.outputs.primary).platform, inputs.rust-profile) }}
+          name: build-rust-${{ fromJSON(needs.plan.outputs.primary).platform }}-sets
           workspaces: ${{ inputs.rust-directory }}
           key: test-rust-features-${{ strategy.job-index }}
       - if: inputs.rust-each-feature
@@ -615,7 +615,7 @@ jobs:
       - uses: nercone-dev/workflows/actions/rust-cache@main
         with:
           build: ${{ inputs.build }}
-          name: ${{ format('build-rust-{0}-{{{1},sets}}', fromJSON(needs.plan.outputs.primary).platform, inputs.rust-profile) }}
+          name: build-rust-${{ fromJSON(needs.plan.outputs.primary).platform }}-docs
           workspaces: ${{ inputs.rust-directory }}
           key: test-rust-docs
       - name: cargo doc

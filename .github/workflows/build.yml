@@ -165,9 +165,10 @@ jobs:
           python-versions: ${{ inputs.python-versions }}
           python-platforms: ${{ inputs.python-platforms }}
           openssl-versions: ${{ inputs.openssl-versions }}
-      # One job per platform and unit: a unit is a profile, or the feature sets and
-      # documentation (first platform only). They run side by side and each makes an
-      # artifact, build-rust-PLATFORM-UNIT.
+      # One job per platform and unit: a profile, or the feature sets, or the documentation
+      # (the last two on the first platform only). They run side by side and each makes an
+      # artifact, build-rust-PLATFORM-UNIT. The first profile is the tests' (everything the
+      # tests build, and clippy); the others are the release's (only what a release builds).
       - id: units
         shell: bash
         env:
@@ -180,10 +181,12 @@ jobs:
           rust=$(jq -cn --argjson platforms "$PLATFORMS" --arg profiles "$PROFILES" --arg sets "$SETS" --arg docs "$DOCS" '
             ([$profiles | splits("\\s+")] | map(select(. != ""))) as $profiles
             | if ($profiles | length) == 0 then error("rust-profiles is empty") else . end
-            | ($sets | gsub("\\s"; "") != "" or $docs == "true") as $extra
             | [$platforms[] as $platform
-               | ($profiles[] | $platform + {unit: ., kind: "profile"}),
-                 (if $extra and $platform.platform == $platforms[0].platform then $platform + {unit: "sets", kind: "sets"} else empty end)]')
+               | ($profiles | to_entries[] | $platform + {unit: .value, kind: (if .key == 0 then "tests" else "release" end)}),
+                 (if ($sets | gsub("\\s"; "") != "") and $platform.platform == $platforms[0].platform
+                  then $platform + {unit: "sets", kind: "sets"} else empty end),
+                 (if $docs == "true" and $platform.platform == $platforms[0].platform
+                  then $platform + {unit: "docs", kind: "docs"} else empty end)]')
           echo "rust=$rust" >> "$GITHUB_OUTPUT"
 
   rust:
@@ -227,8 +230,9 @@ jobs:
           key: build-rust-${{ matrix.platform }}-${{ matrix.unit }}
       # Before the build, so that what is built is newer than the sources.
       - uses: nercone-dev/workflows/actions/stamp@main
-      - name: Build the profile
-        if: matrix.kind == 'profile'
+      # What test-rust builds and lints, with the tests' profile.
+      - name: Build what the tests use
+        if: matrix.kind == 'tests'
         env:
           BUILD_PROFILE: ${{ matrix.unit }}
           CLIPPY: ${{ inputs.rust-clippy }}
@@ -242,9 +246,17 @@ jobs:
           if [ "$CLIPPY" = true ]; then
             cargo clippy --workspace --all-targets --locked --profile "$BUILD_PROFILE" $RUST_FEATURES -- $CLIPPY_ARGS
           fi
-      # What test-rust-features and test-rust-docs build, with the profile of the tests.
+      # What a release builds: the libraries and binaries, without tests, benches or lints.
+      - name: Build what the release uses
+        if: matrix.kind == 'release'
+        env:
+          BUILD_PROFILE: ${{ matrix.unit }}
+        run: |
+          export CARGO_INCREMENTAL=0
+          cargo build --workspace --locked --profile "$BUILD_PROFILE" $RUST_FEATURES
+      # What test-rust-features builds, with the tests' profile.
       - name: Build every feature set
-        if: matrix.kind == 'sets' && inputs.rust-feature-sets != ''
+        if: matrix.kind == 'sets'
         env:
           PROFILES: ${{ inputs.rust-profiles }}
           SETS: ${{ inputs.rust-feature-sets }}
@@ -265,7 +277,7 @@ jobs:
             echo "::endgroup::"
           done <<< "$SETS"
       - name: Build the documentation
-        if: matrix.kind == 'sets' && inputs.rust-docs
+        if: matrix.kind == 'docs'
         env:
           PROFILES: ${{ inputs.rust-profiles }}
           RUSTDOCFLAGS: -D warnings

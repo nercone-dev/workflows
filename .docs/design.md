@@ -77,6 +77,14 @@ that a caller repeats the inputs that say what is built (`platforms`, `apt-packa
 `python-versions`): they must agree, since an environment is only valid on the runner and
 with the system packages it was made with.
 
+**Lean units.** A unit makes only what the jobs that unpack it use, because every byte is
+downloaded and unpacked by each of them: the tests' profile has the tests and clippy, the release
+profile only what a release builds, the feature sets and the documentation their own, so
+`test-rust-docs` unpacks the documentation's dependencies and not a whole test build. In a first trial
+the documentation job took 7 minutes against 1 with its own cache, for that reason. The release
+profile is built only in a run for a release (`github.ref_type == 'tag'` or the event `release`,
+which a called workflow sees as the caller's).
+
 **One job per profile.** The first version built every profile, the feature sets and the
 documentation of a platform in one job: on soyokaze that took 33 minutes on Linux and over
 an hour and a half on the Intel macOS runner, longer than the tests it was to speed up, and
