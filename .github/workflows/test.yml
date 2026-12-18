@@ -521,7 +521,7 @@ jobs:
         if: inputs.rust-each-feature
         env:
           PARTITION: ${{ matrix.partition }}
-        run: RUSTFLAGS="${RUSTFLAGS:-} -D warnings" cargo hack check --workspace --lib --locked --each-feature --no-default-features --profile "$PROFILE" --partition "$PARTITION"
+        run: RUSTFLAGS="${RUSTFLAGS:-} -D warnings" cargo hack check --workspace --lib --locked --each-feature --profile "$PROFILE" --partition "$PARTITION"
       # One job for every set, one after another: the sets share the build of
       # the dependencies they have in common (.docs/design.md, "Feature sets").
       - name: Every feature set

@@ -389,6 +389,9 @@ jobs:
                 ;;
               Cargo.toml)
                 toml "$file" workspace.package package
+                # Path dependencies between the crates of the workspace carry the
+                # version too, which crates.io requires and resolves.
+                sed -i "/^\[workspace\.dependencies\]\$/,/^\[/{/path = /s/version = \"[^\"]*\"/version = \"$VERSION\"/;}" "$file"
                 (cd "$directory" && cargo update --workspace)
                 ;;
               package.json)

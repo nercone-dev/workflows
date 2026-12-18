@@ -65,7 +65,7 @@ leaves out should declare `required-features` in `Cargo.toml`, so they are skipp
 rather than failing.
 
 With `rust-each-feature`, every feature of every package is also built on its own:
-`cargo hack check --workspace --lib --locked --each-feature --no-default-features`, with
+`cargo hack check --workspace --lib --locked --each-feature`, with
 `--profile <rust-profile>` and warnings denied. It finds a feature that compiles only
 together with another one (a missing dependency in `Cargo.toml`, or an import used only
 under another feature). `rust-feature-partitions` splits the single features into that
