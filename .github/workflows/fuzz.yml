@@ -21,6 +21,12 @@ on:
         description: System packages for the Ubuntu runner, separated by spaces.
         type: string
         default: ""
+      environment-variables:
+        description: >-
+          Environment variables for every job, one NAME=value per line, set after the system
+          packages are installed (for build settings such as a compiler's target list).
+        type: string
+        default: ""
       fuzz-rust:
         description: cargo fuzz on every target of the fuzz crate.
         type: boolean
@@ -96,6 +102,7 @@ jobs:
           persist-credentials: false
       - uses: nercone-dev/workflows/actions/setup@main
         with:
+          environment-variables: ${{ inputs.environment-variables }}
           apt-packages: ${{ inputs.apt-packages }}
       # cargo-fuzz needs the nightly toolchain for the sanitizer flags.
       - uses: dtolnay/rust-toolchain@nightly

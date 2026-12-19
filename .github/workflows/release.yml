@@ -33,6 +33,12 @@ on:
         description: System packages for Ubuntu runners, separated by spaces.
         type: string
         default: ""
+      environment-variables:
+        description: >-
+          Environment variables for every job, one NAME=value per line, set after the system
+          packages are installed (for build settings such as a compiler's target list).
+        type: string
+        default: ""
       dnf-packages:
         description: System packages for the manylinux containers of build-python, separated by spaces.
         type: string
@@ -473,6 +479,7 @@ jobs:
           persist-credentials: false
       - uses: nercone-dev/workflows/actions/setup@main
         with:
+          environment-variables: ${{ inputs.environment-variables }}
           apt-packages: ${{ inputs.apt-packages }}
           brew-packages: ${{ inputs.brew-packages }}
           choco-packages: ${{ inputs.choco-packages }}
@@ -550,6 +557,7 @@ jobs:
           persist-credentials: false
       - uses: nercone-dev/workflows/actions/setup@main
         with:
+          environment-variables: ${{ inputs.environment-variables }}
           apt-packages: ${{ inputs.apt-packages }}
           brew-packages: ${{ inputs.brew-packages }}
           choco-packages: ${{ inputs.choco-packages }}
@@ -610,6 +618,7 @@ jobs:
       - if: inputs.python-native-library != ''
         uses: nercone-dev/workflows/actions/setup@main
         with:
+          environment-variables: ${{ inputs.environment-variables }}
           apt-packages: ${{ inputs.apt-packages }}
           dnf-packages: ${{ inputs.dnf-packages }}
           brew-packages: ${{ inputs.brew-packages }}
@@ -1007,6 +1016,7 @@ jobs:
           persist-credentials: false
       - uses: nercone-dev/workflows/actions/setup@main
         with:
+          environment-variables: ${{ inputs.environment-variables }}
           apt-packages: ${{ inputs.apt-packages }}
       - uses: dtolnay/rust-toolchain@stable
       # The first platform of the plan is not necessarily this runner's; the Linux x86_64 build is.

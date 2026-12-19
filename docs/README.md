@@ -44,6 +44,7 @@ Every workflow takes these:
 | `apt-packages` | | System packages for Ubuntu runners |
 | `brew-packages` | | System packages for macOS runners |
 | `choco-packages` | | System packages for Windows runners (CMake, NASM, Strawberry Perl and LLVM are also put on `PATH`, and `LIBCLANG_PATH` is set for LLVM) |
+| `environment-variables` | | Environment variables for every job, one `NAME=value` per line, set after the system packages are installed: build settings such as a compiler's target list. The runner's own variables and those that change how programs start (`PATH`, `LD_PRELOAD` and the like) are refused |
 
 `release.yml` also takes `dnf-packages`, for the manylinux containers `build-python`
 builds native wheels in.

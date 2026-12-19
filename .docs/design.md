@@ -208,6 +208,19 @@ targets are read from the fuzz crate with `cargo metadata` unless listed, so a n
 target is fuzzed without changing the caller. It runs on Linux x86_64 only: what it finds
 is in the code, not the platform, and those runners are the cheapest and most plentiful.
 
+## Environment variables
+
+Some builds are configured by environment variables rather than arguments: a GPU
+compiler's list of target architectures, say, which differs between the runner (with no
+GPU) and a developer's machine. A caller cannot set them for the shared workflows: the
+`env` of a calling workflow is not passed to a called one (GitHub's reusable-workflow
+documentation), so `environment-variables` passes them as an input, and the `setup`
+action, which every job runs first, writes them to `GITHUB_ENV`. Names are checked, and
+the runner's own variables and those that change how programs start (`PATH`,
+`LD_PRELOAD`, `BASH_ENV` and the like) are refused, so the input cannot replace the tools
+a job runs. *Set aside:* an input per tool (a `hip-arch`, a `cuda-arch`), which would make
+this repository know every project's build settings.
+
 ## Callers use @main
 
 Every repository calls `@main`, so a fix here reaches all of them at once; that is what

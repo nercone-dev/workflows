@@ -1,7 +1,8 @@
 name: Setup
 description: >-
   Installs the system packages a job needs, with the package manager of the
-  runner (or container) it runs on. A list for another package manager is ignored.
+  runner (or container) it runs on, and sets the job's environment variables.
+  A list for another package manager is ignored.
 
 inputs:
   apt-packages:
@@ -15,6 +16,13 @@ inputs:
     default: ""
   choco-packages:
     description: Packages for Chocolatey (Windows runners), separated by spaces.
+    default: ""
+  environment-variables:
+    description: >-
+      Environment variables for the job's later steps, one NAME=value per line. Names are
+      letters, digits and underscores; the runner's own (GITHUB_*, RUNNER_*, ACTIONS_*) and
+      ones that change how programs start (PATH, BASH_ENV, ENV, LD_PRELOAD, LD_LIBRARY_PATH,
+      DYLD_*, NODE_OPTIONS) are refused.
     default: ""
 
 runs:
@@ -52,3 +60,24 @@ runs:
             esac
           done
         fi
+    - name: Set environment variables
+      if: inputs.environment-variables != ''
+      shell: bash
+      env:
+        VARIABLES: ${{ inputs.environment-variables }}
+      run: |
+        set -euo pipefail
+        while IFS= read -r line || [ -n "$line" ]; do
+          [ -n "$(printf '%s' "$line" | tr -d '[:space:]')" ] || continue
+          case "$line" in *=*) ;; *) echo "::error::environment-variables: \"$line\" is not NAME=value"; exit 1 ;; esac
+          name="${line%%=*}"
+          value="${line#*=}"
+          if ! [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+            echo "::error::environment-variables: \"$name\" is not a variable name"; exit 1
+          fi
+          case "$name" in
+            GITHUB_*|RUNNER_*|ACTIONS_*|PATH|BASH_ENV|ENV|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_*|NODE_OPTIONS)
+              echo "::error::environment-variables: $name may not be set here"; exit 1 ;;
+          esac
+          printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"
+        done <<< "$VARIABLES"
