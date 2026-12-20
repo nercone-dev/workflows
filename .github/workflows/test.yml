@@ -199,6 +199,10 @@ on:
         description: Check that the package builds (uv build). Off for a project that is not packaged.
         type: boolean
         default: true
+      python-build-version:
+        description: The Python version uv build runs with. Empty means the version under test.
+        type: string
+        default: ""
       python-platforms:
         description: Platforms of test-python, separated by spaces, each one of platforms. Empty means every platform.
         type: string
@@ -842,7 +846,9 @@ jobs:
         run: if [ -f uv.lock ]; then uv lock --check; else echo "no uv.lock"; fi
       - name: Build the package
         if: inputs.python-build
-        run: uv build
+        env:
+          BUILD_PYTHON: ${{ inputs.python-build-version }}
+        run: uv build ${BUILD_PYTHON:+--python "$BUILD_PYTHON"}
       - name: Run the tests
         if: inputs.python-test-command != ''
         env:

@@ -435,3 +435,19 @@ of OpenSSL itself. Each is a build or a test of something only that project has;
 input for any of them would be a hook in disguise (see "Workflows, jobs switched by
 inputs"), and the parts they have in common with other projects (checkout, toolchain,
 packages, artifacts) are already shared.
+
+## The Python that builds the package
+
+`test-python` runs `uv build` with the Python under test by default, so that a package
+that builds differently per version (a native extension, a build backend with markers) is
+built as each version would build it. `python-build-version` builds with one version
+instead. It came from fwid, whose pure-Python package keeps its sources in `src` next to
+the Rust crate: only setuptools can map `src` to the import name `fwid` and still install
+it in editable mode, and the `license = "MIT"` (PEP 639) that setuptools 77 and later
+require cannot be read by the setuptools that run on Python 3.8 (75.3 and earlier). The
+wheel is `py3-none-any`, so the one built with a newer Python has the same contents as the
+one a release publishes, and the tests still install it on every version under test.
+
+*Set aside:* `python-build: false` with a `uv build --python` of the caller's own in
+`python-test-command`: every caller that needs it would write the same step, and the
+build would no longer be the job's own check.

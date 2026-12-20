@@ -145,6 +145,7 @@ On every platform and Python version (and OpenSSL version, when given), in
 | `python-directory` | `.` | The directory of `pyproject.toml` |
 | `python-versions` | `3.14` | Separated by spaces |
 | `python-build` | `true` | `false` for a project that is not a package |
+| `python-build-version` | the version under test | The Python `uv build` runs with, for a pure-Python package whose build backend does not run on every version under test; the tests still run on each version |
 | `python-platforms` | every platform | Platforms the Python tests run on, a subset of `platforms` |
 | `python-native` | `false` | Build the Rust library first, for a package that loads it |
 | `python-native-command` | | Run in `rust-directory` with bash instead of `cargo build --lib`, for another profile, package or feature set |
