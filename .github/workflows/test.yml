@@ -412,7 +412,7 @@ jobs:
           target: ${{ matrix.target }}
       - uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
-          name: build-rust-${{ matrix.platform }}-${{ inputs.rust-profile }}
+          name: build-rust-${{ matrix.platform }}
           deployment: ${{ matrix.deployment }}
       - name: cargo fmt
         if: inputs.rust-fmt
@@ -521,7 +521,7 @@ jobs:
           components: clippy
       - uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
-          name: build-rust-${{ fromJSON(needs.plan.outputs.primary).platform }}-sets
+          name: build-rust-${{ fromJSON(needs.plan.outputs.primary).platform }}
           deployment: ${{ fromJSON(needs.plan.outputs.primary).deployment }}
       - if: inputs.rust-each-feature
         uses: taiki-e/install-action@cargo-hack
@@ -626,7 +626,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
-          name: build-rust-${{ fromJSON(needs.plan.outputs.primary).platform }}-docs
+          name: build-rust-${{ fromJSON(needs.plan.outputs.primary).platform }}
           deployment: ${{ fromJSON(needs.plan.outputs.primary).deployment }}
       - name: cargo doc
         run: cargo doc --workspace --no-deps --locked --profile "$PROFILE" $RUST_FEATURES
@@ -700,7 +700,7 @@ jobs:
       - if: inputs.ffi-build-command == '' && inputs.ffi-directory == ''
         uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
-          name: build-rust-${{ matrix.platform }}-${{ inputs.rust-profile }}
+          name: build-rust-${{ matrix.platform }}
           deployment: ${{ matrix.deployment }}
       # The Build builds rust-directory only; a Cargo workspace of its own has nothing to unpack.
       - if: inputs.ffi-build-command == '' && inputs.ffi-directory != ''
@@ -815,7 +815,7 @@ jobs:
       - if: inputs.python-native
         uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
-          name: build-rust-${{ matrix.platform }}-${{ inputs.rust-profile }}
+          name: build-rust-${{ matrix.platform }}
           deployment: ${{ matrix.deployment }}
       - name: Build the Rust library
         if: inputs.python-native

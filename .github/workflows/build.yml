@@ -183,10 +183,12 @@ jobs:
           python-versions: ${{ inputs.python-versions }}
           python-platforms: ${{ inputs.python-platforms }}
           openssl-versions: ${{ inputs.openssl-versions }}
-      # One job per platform and unit: a profile, or the feature sets, or the documentation
-      # (the last two on the first platform only). They run side by side and each makes an
-      # artifact, build-rust-PLATFORM-UNIT. The first profile is the tests' (everything the
-      # tests build, and clippy); the others are the release's (only what a release builds).
+      # One job per platform, which builds every profile, and on the first platform the feature
+      # sets and the documentation, and makes one artifact, build-rust-PLATFORM. The first profile
+      # is the tests' (everything the tests build, and clippy); the others are the release's (only
+      # what a release builds). The wheels are the exception: they are built in the manylinux
+      # container, which is the environment of the whole job, so a Linux platform has a second job
+      # for them, build-rust-PLATFORM-wheel.
       - id: units
         shell: bash
         env:
@@ -202,17 +204,17 @@ jobs:
             ([$profiles | splits("\\s+")] | map(select(. != ""))) as $profiles
             | if ($profiles | length) == 0 then error("rust-profiles is empty") else . end
             | [$platforms[] as $platform
-               | ($profiles | to_entries[] | $platform + {unit: .value, kind: (if .key == 0 then "tests" else "release" end)}),
-                 (if ($sets | gsub("\\s"; "") != "") and $platform.platform == $primary.platform
-                  then $platform + {unit: "sets", kind: "sets"} else empty end),
-                 (if $docs == "true" and $platform.platform == $primary.platform
-                  then $platform + {unit: "docs", kind: "docs"} else empty end),
+               | ($platform.platform == $primary.platform) as $first
+               | $platform + {kind: "main", artifact: ("build-rust-" + $platform.platform),
+                              sets: ($first and ($sets | gsub("\\s"; "") != "")),
+                              docs: ($first and $docs == "true")},
                  (if $wheels == "true" and $platform.container != ""
-                  then $platform + {unit: "wheel", kind: "wheel"} else empty end)]')
+                  then $platform + {kind: "wheel", artifact: ("build-rust-" + $platform.platform + "-wheel"), sets: false, docs: false}
+                  else empty end)]')
           echo "rust=$rust" >> "$GITHUB_OUTPUT"
 
   rust:
-    name: Build Rust (${{ matrix.platform }}, ${{ matrix.unit }})${{ matrix.experimental && ' [experimental]' || '' }}
+    name: Build Rust (${{ matrix.platform }}${{ matrix.kind == 'wheel' && ', wheel' || '' }})${{ matrix.experimental && ' [experimental]' || '' }}
     needs: plan
     if: inputs.build-rust && needs.plan.outputs.skip != 'true'
     runs-on: ${{ matrix.runner }}
@@ -265,36 +267,42 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ${{ inputs.rust-directory }}
-          key: build-rust-${{ matrix.platform }}-${{ matrix.unit }}
+          key: ${{ matrix.artifact }}
       # Before the build, so that what is built is newer than the sources.
       - uses: nercone-dev/workflows/actions/stamp@main
-      # What test-rust builds and lints, with the tests' profile.
+      # What test-rust builds and lints, with the tests' profile (the first).
       - name: Build what the tests use
-        if: matrix.kind == 'tests'
+        if: matrix.kind == 'main'
         env:
-          BUILD_PROFILE: ${{ matrix.unit }}
+          PROFILES: ${{ inputs.rust-profiles }}
           CLIPPY: ${{ inputs.rust-clippy }}
           CLIPPY_ARGS: ${{ inputs.rust-clippy-args }}
         run: |
           set -euo pipefail
           # No incremental data: it is large, and a restored copy is never used.
           export CARGO_INCREMENTAL=0
+          profile="${PROFILES%% *}"
           # Word splitting of the argument lists is intended.
-          cargo build --workspace --all-targets --locked --profile "$BUILD_PROFILE" $RUST_FEATURES
+          cargo build --workspace --all-targets --locked --profile "$profile" $RUST_FEATURES
           if [ "$CLIPPY" = true ]; then
-            cargo clippy --workspace --all-targets --locked --profile "$BUILD_PROFILE" $RUST_FEATURES -- $CLIPPY_ARGS
+            cargo clippy --workspace --all-targets --locked --profile "$profile" $RUST_FEATURES -- $CLIPPY_ARGS
           fi
-      # What a release builds: the libraries and binaries, without tests, benches or lints.
+      # What a release builds, with the other profiles: the libraries and binaries, without
+      # tests, benches or lints.
       - name: Build what the release uses
-        if: matrix.kind == 'release'
+        if: matrix.kind == 'main'
         env:
-          BUILD_PROFILE: ${{ matrix.unit }}
+          PROFILES: ${{ inputs.rust-profiles }}
         run: |
+          set -euo pipefail
           export CARGO_INCREMENTAL=0
-          cargo build --workspace --locked --profile "$BUILD_PROFILE" $RUST_FEATURES
+          read -r -a profiles <<< "$PROFILES"
+          for profile in "${profiles[@]:1}"; do
+            cargo build --workspace --locked --profile "$profile" $RUST_FEATURES
+          done
       # What test-rust-features builds, with the tests' profile.
       - name: Build every feature set
-        if: matrix.kind == 'sets'
+        if: matrix.kind == 'main' && matrix.sets
         env:
           PROFILES: ${{ inputs.rust-profiles }}
           SETS: ${{ inputs.rust-feature-sets }}
@@ -314,6 +322,14 @@ jobs:
             fi
             echo "::endgroup::"
           done <<< "$SETS"
+      - name: Build the documentation
+        if: matrix.kind == 'main' && matrix.docs
+        env:
+          PROFILES: ${{ inputs.rust-profiles }}
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          export CARGO_INCREMENTAL=0
+          cargo doc --workspace --no-deps --locked --profile "${PROFILES%% *}" $RUST_FEATURES
       # What the release builds into a wheel, in the container it is built in.
       - name: Build what the wheels carry
         if: matrix.kind == 'wheel'
@@ -322,14 +338,6 @@ jobs:
         run: |
           export CARGO_INCREMENTAL=0
           cargo build --lib --locked --profile "${PROFILES%% *}" $RUST_FEATURES
-      - name: Build the documentation
-        if: matrix.kind == 'docs'
-        env:
-          PROFILES: ${{ inputs.rust-profiles }}
-          RUSTDOCFLAGS: -D warnings
-        run: |
-          export CARGO_INCREMENTAL=0
-          cargo doc --workspace --no-deps --locked --profile "${PROFILES%% *}" $RUST_FEATURES
       - name: Name what is packed
         id: paths
         run: |
@@ -347,7 +355,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - uses: nercone-dev/workflows/actions/pack@main
         with:
-          name: build-rust-${{ matrix.platform }}-${{ matrix.unit }}
+          name: ${{ matrix.artifact }}
           paths: ${{ steps.paths.outputs.paths }}
 
   python:

@@ -85,26 +85,24 @@ released is now built once, and by the Build only.
 **The same environment in the Build and the jobs.** A job must find what it unpacks valid: the same
 paths, and the same `MACOSX_DEPLOYMENT_TARGET`, which Cargo's fingerprints do not include
 (`actions/reuse-rust` sets it). A Linux wheel is built in a manylinux container with other paths, so
-the Build has a `wheel` unit made in that container (`rust-wheels`) for the release to unpack.
+the Build has a second job for it, made in that container (`rust-wheels`), for the release to unpack.
 
-**Lean units.** A unit makes only what the jobs that unpack it use, because every byte is
-downloaded and unpacked by each of them: the tests' profile has the tests and clippy, the release
-profile only what a release builds, the feature sets and the documentation their own, so
-`test-rust-docs` unpacks the documentation's dependencies and not a whole test build. In a first trial
-the documentation job took 7 minutes against 1 with its own cache, for that reason. The release
-profile is built only in a run for a release (`github.ref_type == 'tag'` or the event `release`,
-which a called workflow sees as the caller's).
+**Lean builds.** What is built is only what the jobs that unpack it use: the tests' profile has the
+tests and clippy, the other profiles only what a release builds. In a first trial, a separate
+documentation artifact made `test-rust-docs` unpack 1 minute of work as 7 minutes of download; the
+cost of size is real, and it is now paid in one artifact per platform instead.
 
-**One job per profile.** The first version built every profile, the feature sets and the
-documentation of a platform in one job: on soyokaze that took 33 minutes on Linux and over
-an hour and a half on the Intel macOS runner, longer than the tests it was to speed up, and
-the tests waited for it. A job per platform and profile (and one for the feature sets and
-documentation of the first platform) runs them side by side, so the Build takes as long as
-its slowest unit; each unit is an artifact, and a job unpacks those it needs (`unpack` takes a
-glob, and archives with different file names merge into one directory). The units of a
-macOS platform still queue behind one another in the `runner-macos-latest` group ("macOS
-runner queue"), so on `aarch64-macos` splitting does not shorten the Build. *Set aside:*
-one job per feature set, whose shared dependencies would be built in each.
+**One job per platform.** Every profile, and on the first platform the feature sets and the
+documentation, are built by one job of a platform, and uploaded as one artifact,
+`build-rust-PLATFORM`; the profiles share the downloaded crates and the build scripts, and a job
+unpacks one artifact whatever it needs. An earlier version split a platform into a job per
+profile (and one for the feature sets and the documentation) so that they ran side by side, because
+the single job took 33 minutes on Linux and over an hour and a half on the Intel macOS runner on
+soyokaze; the split was dropped because it made many artifacts to name and match between the
+Build and the jobs, and on macOS the jobs queued behind one another anyway ("macOS runner
+queue"). The exception is the wheels: a manylinux container is the environment of a whole job, so
+the Linux library for a wheel is built by a job of its own, `build-rust-PLATFORM-wheel`.
+*Set aside:* one job per feature set, whose shared dependencies would be built in each.
 
 **Required, not tolerant.** The first version made `build` an input that was off by default, and a
 job that found no artifact prepared for itself. That kept every caller working, but every job had two

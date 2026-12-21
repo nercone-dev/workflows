@@ -152,7 +152,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
-          name: build-rust-${{ matrix.platform }}-release
+          name: build-rust-${{ matrix.platform }}
           deployment: ${{ matrix.deployment }}
       - name: Set the environment
         env:

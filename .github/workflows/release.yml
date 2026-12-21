@@ -489,7 +489,7 @@ jobs:
           target: ${{ matrix.target }}
       - uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
-          name: build-rust-${{ matrix.platform }}-${{ inputs.rust-profile }}
+          name: build-rust-${{ matrix.platform }}
           deployment: ${{ matrix.deployment }}
       - name: cargo build
         env:
@@ -567,7 +567,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
-          name: build-rust-${{ fromJSON(needs.plan.outputs.primary).platform }}-${{ inputs.rust-profile }}
+          name: build-rust-${{ fromJSON(needs.plan.outputs.primary).platform }}
           deployment: ${{ fromJSON(needs.plan.outputs.primary).deployment }}
       - name: cargo doc
         id: doc
@@ -631,7 +631,7 @@ jobs:
         with:
           # A Linux wheel is built in the manylinux container, whose paths the Build's
           # "wheel" unit (build-rust-wheels) has as well.
-          name: build-rust-${{ matrix.platform }}-${{ matrix.container != '' && 'wheel' || inputs.rust-profile }}
+          name: build-rust-${{ matrix.platform }}${{ matrix.container != '' && '-wheel' || '' }}
           deployment: ${{ matrix.deployment }}
       - name: Build the library into the package
         if: inputs.python-native-library != ''
@@ -1019,7 +1019,7 @@ jobs:
       # The first platform of the plan is not necessarily this runner's; the Linux x86_64 build is.
       - uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
-          name: build-rust-x86_64-linux-${{ inputs.rust-profile }}
+          name: build-rust-x86_64-linux
       - name: cargo publish
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_API_TOKEN }}

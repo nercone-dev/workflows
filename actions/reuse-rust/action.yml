@@ -7,7 +7,7 @@ description: >-
 inputs:
   name:
     description: >-
-      The artifact of the Build, build-rust-PLATFORM-UNIT, or a glob that matches several
+      The artifact of the Build, build-rust-PLATFORM (build-rust-PLATFORM-wheel for a Linux wheel), or a glob that matches several
       (see docs/build.md).
     required: true
   deployment:

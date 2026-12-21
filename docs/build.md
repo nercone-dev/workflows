@@ -9,16 +9,14 @@ What is prepared is the environment, not the product:
 
 | Artifact | Made by | Contents | Used by |
 |---|---|---|---|
-| `build-rust-PLATFORM-PROFILE` | `build-rust` | The Cargo target directory and the downloaded crates built with that profile. The first of `rust-profiles` (the tests') has everything, tests and `cargo clippy` included; the others (the release's) only what a release builds |
-| `build-rust-PLATFORM-sets` | `build-rust` | What the feature sets build and lint, on the first platform only |
-| `build-rust-PLATFORM-wheel` | `build-rust` (`rust-wheels`) | What `cargo build --lib` makes in the manylinux container of a Linux platform, with the first profile | `build-python` of `release.yml` (native library, Linux) |
-| `build-rust-PLATFORM-docs` | `build-rust` | What `cargo doc` builds, on the first platform only (`rust-docs`) | `test-rust`, `test-rust-features`, `test-rust-docs`, `test-ffi`, `test-python` (`python-native`), `build-rust`, `build-rust-docs`, `build-python` (native), `publish-rust`, `bench-rust` |
+| `build-rust-PLATFORM` | `build-rust` | The Cargo target directory and the downloaded crates of a platform, with every profile of `rust-profiles`. The first (the tests') has everything, tests and `cargo clippy` included; the others (the release's) only what a release builds. On the first platform also what the feature sets build and lint (`rust-feature-sets`) and what `cargo doc` builds (`rust-docs`) |
+| `build-rust-PLATFORM-wheel` | `build-rust` (`rust-wheels`) | What `cargo build --lib` makes in the manylinux container of a Linux platform, with the first profile; a job of its own, as the container is the environment of a whole job | `build-python` of `release.yml` (native library, Linux) |
 | `build-python-VERSION[-opensslLINE]-PLATFORM` | `build-python` | Python, uv's cache and the project's `.venv` | `test-python`, `bench-python` |
 | `build-android` | `build-android` | The target directory of the Android crates, Gradle's caches and the build output of the modules | `test-android`, `build-android` |
 
-A job unpacks only the artifact it needs: the tests the one of their profile, `test-rust-features` the
-`sets` one, `test-rust-docs` the `docs` one, a release build the one of its profile. The artifacts of a
-platform overlay one another in the same target directory.
+A job unpacks the artifact of its platform, `build-rust-PLATFORM`, whatever profile it uses; the
+feature sets and the documentation are in the one of the first platform. A Linux wheel unpacks
+`build-rust-PLATFORM-wheel` instead.
 
 Artifacts are kept for a day, which is enough for the run and its re-runs; re-run the whole workflow, the
 Build included, after that. A job that does not find its artifact (the Build failed, or did not build
@@ -84,11 +82,11 @@ jobs:
     uses: nercone-dev/workflows/.github/workflows/release.yml@main
 ```
 
-The jobs unpack by artifact name, `build-rust-PLATFORM-PROFILE` and so on, so the Build must have
+The jobs unpack by artifact name, `build-rust-PLATFORM`, so the Build must have
 built the platforms and the profile they ask for: the release's `rust-profile` is the profile of the
 Build's first `rust-profiles`.
 
-A macOS platform is built with `MACOSX_DEPLOYMENT_TARGET` from [platforms.md](platforms.md) in every unit,
+A macOS platform is built with `MACOSX_DEPLOYMENT_TARGET` from [platforms.md](platforms.md) in every job,
 and the jobs that unpack it set the same: Cargo's fingerprints do not include it.
 
 ## Inputs
@@ -98,7 +96,7 @@ The common inputs ([README.md](README.md#common-inputs)) work as in the other wo
 | Input | Default | |
 |---|---|---|
 | `build-rust` | `false` | Build on every platform, in `rust-directory` |
-| `rust-profiles` | `dev` | Cargo profiles, separated by spaces; each is a job of its own, and they run side by side. The first is the tests' profile (`rust-profile` of `test.yml`), the others the release's (`rust-profile` of `release.yml`, usually `release`) |
+| `rust-profiles` | `dev` | Cargo profiles, separated by spaces, built one after another by the job of a platform. The first is the tests' profile (`rust-profile` of `test.yml`), the others the release's (`rust-profile` of `release.yml`, usually `release`) |
 | `rust-features` | `--all-features` | Given to every cargo command |
 | `rust-feature-sets` | | As in `test.yml`; built on the first platform with the first profile, so `test-rust-features` finds them built |
 | `rust-clippy` | `true` | Also `cargo clippy`, which makes artifacts of its own |
