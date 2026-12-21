@@ -16,12 +16,12 @@ inputs:
   python-platforms:
     description: >-
       Platforms of the Python matrix, separated by spaces, each one of
-      platforms. Empty means every platform.
+      platforms and not cross-built. Empty means every platform that is not cross-built.
     default: ""
   ffi-platforms:
     description: >-
       Platforms of the C ABI tests, separated by spaces, each one of
-      platforms. Empty means every platform.
+      platforms and not cross-built. Empty means every platform that is not cross-built.
     default: ""
   node-versions:
     description: Node.js versions, separated by spaces.
@@ -43,10 +43,14 @@ inputs:
 
 outputs:
   platforms:
-    description: JSON list of platform objects, the experimental ones included.
+    description: >-
+      JSON list of platform objects, the experimental and cross-built ones included.
     value: ${{ steps.plan.outputs.platforms }}
+  native:
+    description: JSON list of the platform objects that are not cross-built.
+    value: ${{ steps.plan.outputs.native }}
   primary:
-    description: JSON object of the first platform, for jobs that run once.
+    description: JSON object of the first platform that is not cross-built, for jobs that run once.
     value: ${{ steps.plan.outputs.primary }}
   python:
     description: JSON list of platform objects with python and openssl keys.
@@ -98,49 +102,68 @@ runs:
       run: |
         set -euo pipefail
 
-        # One entry per supported platform. "deployment" is the oldest macOS
+        # One entry per supported platform. A "cross" platform has no runner of
+        # its own: it is built, and its tests are run, on the runner of a 64-bit
+        # platform of the same OS (actions/cross). "deployment" is the oldest macOS
         # the binaries are built for, "container" the manylinux image Linux
         # wheels are built in, "wheel" the platform tag of such a wheel.
         table='{
-          "linux-x86_64":   {"os": "linux",   "arch": "x86_64",  "runner": "ubuntu-latest",    "target": "x86_64-unknown-linux-gnu",  "container": "quay.io/pypa/manylinux_2_28_x86_64",  "wheel": "manylinux_2_28_x86_64",  "deployment": ""},
-          "linux-aarch64":  {"os": "linux",   "arch": "aarch64", "runner": "ubuntu-24.04-arm", "target": "aarch64-unknown-linux-gnu", "container": "quay.io/pypa/manylinux_2_28_aarch64", "wheel": "manylinux_2_28_aarch64", "deployment": ""},
-          "macos-x86_64":   {"os": "macos",   "arch": "x86_64",  "runner": "macos-15-intel",   "target": "x86_64-apple-darwin",       "container": "", "wheel": "macosx_10_12_x86_64", "deployment": "10.12"},
-          "macos-aarch64":  {"os": "macos",   "arch": "aarch64", "runner": "macos-latest",     "target": "aarch64-apple-darwin",      "container": "", "wheel": "macosx_11_0_arm64",   "deployment": "11.0"},
-          "windows-x86_64": {"os": "windows", "arch": "x86_64",  "runner": "windows-latest",   "target": "x86_64-pc-windows-msvc",    "container": "", "wheel": "win_amd64",           "deployment": ""},
-          "windows-aarch64":{"os": "windows", "arch": "aarch64", "runner": "windows-11-arm",   "target": "aarch64-pc-windows-msvc",   "container": "", "wheel": "win_arm64",           "deployment": ""}
+          "x86_32-linux":   {"os": "linux",   "arch": "x86_32",  "runner": "ubuntu-latest",    "target": "i686-unknown-linux-gnu",      "container": "", "wheel": "", "deployment": "", "cross": true},
+          "x86_32-windows": {"os": "windows", "arch": "x86_32",  "runner": "windows-latest",   "target": "i686-pc-windows-msvc",        "container": "", "wheel": "", "deployment": "", "cross": true},
+          "x86_64-linux":   {"os": "linux",   "arch": "x86_64",  "runner": "ubuntu-latest",    "target": "x86_64-unknown-linux-gnu",  "container": "quay.io/pypa/manylinux_2_28_x86_64",  "wheel": "manylinux_2_28_x86_64",  "deployment": "", "cross": false},
+          "x86_64-macos":   {"os": "macos",   "arch": "x86_64",  "runner": "macos-15-intel",   "target": "x86_64-apple-darwin",       "container": "", "wheel": "macosx_10_12_x86_64", "deployment": "10.12", "cross": false},
+          "x86_64-windows": {"os": "windows", "arch": "x86_64",  "runner": "windows-latest",   "target": "x86_64-pc-windows-msvc",    "container": "", "wheel": "win_amd64",           "deployment": "", "cross": false},
+          "aarch32-linux":  {"os": "linux",   "arch": "aarch32", "runner": "ubuntu-latest",    "target": "armv7-unknown-linux-gnueabihf", "container": "", "wheel": "", "deployment": "", "cross": true},
+          "aarch64-linux":  {"os": "linux",   "arch": "aarch64", "runner": "ubuntu-24.04-arm", "target": "aarch64-unknown-linux-gnu", "container": "quay.io/pypa/manylinux_2_28_aarch64", "wheel": "manylinux_2_28_aarch64", "deployment": "", "cross": false},
+          "aarch64-macos":  {"os": "macos",   "arch": "aarch64", "runner": "macos-latest",     "target": "aarch64-apple-darwin",      "container": "", "wheel": "macosx_11_0_arm64",   "deployment": "11.0", "cross": false},
+          "aarch64-windows":{"os": "windows", "arch": "aarch64", "runner": "windows-11-arm",   "target": "aarch64-pc-windows-msvc",   "container": "", "wheel": "win_arm64",           "deployment": "", "cross": false},
+          "riscv64-linux":  {"os": "linux",   "arch": "riscv64", "runner": "ubuntu-latest",    "target": "riscv64gc-unknown-linux-gnu", "container": "", "wheel": "", "deployment": "", "cross": true}
         }'
 
         platforms=$(jq -cn --argjson table "$table" --arg required "$PLATFORMS" --arg experimental "$EXPERIMENTAL" '
           def words: [splits("\\s+")] | map(select(. != ""));
+          # The canonical name is ARCH-PLATFORM; PLATFORM-ARCH is accepted too.
+          def canonical: if $table[.] != null then . else (split("-")) as $part | if ($part | length) == 2 and $table[$part[1] + "-" + $part[0]] != null then $part[1] + "-" + $part[0] else . end end;
           def entry($name; $experimental):
             if $table[$name] == null then error("unknown platform \"\($name)\"; see docs/platforms.md")
             else $table[$name] + {platform: $name, experimental: $experimental} end;
-          ($required | words) as $required
-          | ($experimental | words) as $experimental
+          ($required | words | map(canonical)) as $required
+          | ($experimental | words | map(canonical)) as $experimental
           | if ($required | length) == 0 then error("platforms is empty") else . end
           | [($required[] | entry(.; false)), ($experimental[] | select(. as $name | $required | index($name) | not) | entry(.; true))]
           | unique_by(.platform) as $unique
           | if ($unique | length) != length then error("a platform is listed twice") else . end')
 
-        python=$(jq -cn --argjson platforms "$platforms" --arg versions "$PYTHON_VERSIONS" --arg openssl "$OPENSSL_VERSIONS" --arg only "$PYTHON_PLATFORMS" '
+        # Jobs that run once, and everything a cross platform cannot do (Python,
+        # the C ABI tests, Docker, benchmarks), use the platforms that run natively.
+        native=$(jq -c 'map(select(.cross | not)) | if length == 0 then error("platforms needs a platform that is not cross-built") else . end' <<< "$platforms")
+
+        python=$(jq -cn --argjson table "$table" --argjson platforms "$platforms" --argjson native "$native" --arg versions "$PYTHON_VERSIONS" --arg openssl "$OPENSSL_VERSIONS" --arg only "$PYTHON_PLATFORMS" '
           def words: [splits("\\s+")] | map(select(. != ""));
+          # ARCH-PLATFORM is canonical; PLATFORM-ARCH is accepted too.
+          def canonical: if $table[.] != null then . else (split("-")) as $part | if ($part | length) == 2 and $table[$part[1] + "-" + $part[0]] != null then $part[1] + "-" + $part[0] else . end end;
           ($versions | words) as $versions
           | ($openssl | words | if length == 0 then [""] else . end) as $openssl
-          | ($only | words) as $only
-          | [$platforms[] | select(($only | length) == 0 or (.platform as $name | $only | index($name) != null))] as $selected
+          | ($only | words | map(canonical)) as $only
+          | if ($only | map(select(. as $name | $platforms | any(.platform == $name and .cross))) | length) > 0
+            then error("python-platforms: a cross-built platform has no Python") else . end
+          | [$native[] | select(($only | length) == 0 or (.platform as $name | $only | index($name) != null))] as $selected
           | if ($only | length) != 0 and ($only | map(select(. as $name | $platforms | map(.platform) | index($name) | not)) | length) > 0
             then error("python-platforms: a platform is not in platforms") else . end
           | [$selected[] as $platform | $versions[] as $version | $openssl[] as $major
              | $platform + {python: $version, openssl: $major}]')
 
-        ffi=$(jq -cn --argjson platforms "$platforms" --arg only "$FFI_PLATFORMS" '
-          ([$only | splits("\\s+")] | map(select(. != ""))) as $only
+        ffi=$(jq -cn --argjson table "$table" --argjson platforms "$platforms" --argjson native "$native" --arg only "$FFI_PLATFORMS" '
+          def canonical: if $table[.] != null then . else (split("-")) as $part | if ($part | length) == 2 and $table[$part[1] + "-" + $part[0]] != null then $part[1] + "-" + $part[0] else . end end;
+          ([$only | splits("\\s+")] | map(select(. != "") | canonical)) as $only
           | if ($only | map(select(. as $name | $platforms | map(.platform) | index($name) | not)) | length) > 0
             then error("ffi-platforms: a platform is not in platforms") else . end
-          | [$platforms[] | select(($only | length) == 0 or (.platform as $name | $only | index($name) != null))]')
+          | if ($only | map(select(. as $name | $platforms | any(.platform == $name and .cross))) | length) > 0
+            then error("ffi-platforms: a cross-built platform cannot run the C ABI tests") else . end
+          | [$native[] | select(($only | length) == 0 or (.platform as $name | $only | index($name) != null))]')
 
-        node=$(jq -cn --argjson platforms "$platforms" --arg versions "$NODE_VERSIONS" '
-          [([$versions | splits("\\s+")] | map(select(. != "")))[] as $version | $platforms[0] + {node: $version}]')
+        node=$(jq -cn --argjson native "$native" --arg versions "$NODE_VERSIONS" '
+          [([$versions | splits("\\s+")] | map(select(. != "")))[] as $version | $native[0] + {node: $version}]')
 
         partitions=$(jq -cn --arg count "$PARTITIONS" '
           ($count | tonumber) as $count
@@ -153,15 +176,16 @@ runs:
              elif (.[1] | test("^[a-z0-9][a-z0-9._-]*$") | not) then error("docker-images: \"\(.[1])\" is not a lowercase image name without /")
              else {target: .[0], image: .[1]} end]')
 
-        docker=$(jq -cn --argjson platforms "$platforms" --argjson images "$images" '
+        docker=$(jq -cn --argjson native "$native" --argjson images "$images" '
           {"x86_64": "amd64", "aarch64": "arm64"} as $architectures
-          | [$platforms[] | select(.os == "linux")] as $linux
+          | [$native[] | select(.os == "linux")] as $linux
           | if ($images | length) > 0 and ($linux | length) == 0 then error("Docker images need a linux platform") else . end
           | [$linux[] as $platform | $images[] as $image | $platform + $image + {docker: $architectures[$platform.arch]}]')
 
         {
           echo "platforms=$platforms"
-          echo "primary=$(jq -c '.[0]' <<< "$platforms")"
+          echo "native=$native"
+          echo "primary=$(jq -c '.[0]' <<< "$native")"
           echo "python=$python"
           echo "node=$node"
           echo "partitions=$partitions"

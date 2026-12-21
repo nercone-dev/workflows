@@ -16,7 +16,7 @@ on:
       platforms:
         description: Platforms that must pass, separated by spaces (docs/platforms.md).
         type: string
-        default: linux-x86_64
+        default: x86_64-linux
       experimental-platforms:
         description: Platforms that run but may fail without failing the workflow.
         type: string
@@ -191,27 +191,28 @@ jobs:
         shell: bash
         env:
           PLATFORMS: ${{ steps.plan.outputs.platforms }}
+          PRIMARY: ${{ steps.plan.outputs.primary }}
           PROFILES: ${{ inputs.rust-profiles }}
           SETS: ${{ inputs.rust-feature-sets }}
           DOCS: ${{ inputs.rust-docs }}
           WHEELS: ${{ inputs.rust-wheels }}
         run: |
           set -euo pipefail
-          rust=$(jq -cn --argjson platforms "$PLATFORMS" --arg profiles "$PROFILES" --arg sets "$SETS" --arg docs "$DOCS" --arg wheels "$WHEELS" '
+          rust=$(jq -cn --argjson platforms "$PLATFORMS" --argjson primary "$PRIMARY" --arg profiles "$PROFILES" --arg sets "$SETS" --arg docs "$DOCS" --arg wheels "$WHEELS" '
             ([$profiles | splits("\\s+")] | map(select(. != ""))) as $profiles
             | if ($profiles | length) == 0 then error("rust-profiles is empty") else . end
             | [$platforms[] as $platform
                | ($profiles | to_entries[] | $platform + {unit: .value, kind: (if .key == 0 then "tests" else "release" end)}),
-                 (if ($sets | gsub("\\s"; "") != "") and $platform.platform == $platforms[0].platform
+                 (if ($sets | gsub("\\s"; "") != "") and $platform.platform == $primary.platform
                   then $platform + {unit: "sets", kind: "sets"} else empty end),
-                 (if $docs == "true" and $platform.platform == $platforms[0].platform
+                 (if $docs == "true" and $platform.platform == $primary.platform
                   then $platform + {unit: "docs", kind: "docs"} else empty end),
                  (if $wheels == "true" and $platform.container != ""
                   then $platform + {unit: "wheel", kind: "wheel"} else empty end)]')
           echo "rust=$rust" >> "$GITHUB_OUTPUT"
 
   rust:
-    name: Build Rust (${{ matrix.platform }}, ${{ matrix.unit }})
+    name: Build Rust (${{ matrix.platform }}, ${{ matrix.unit }})${{ matrix.experimental && ' [experimental]' || '' }}
     needs: plan
     if: inputs.build-rust && needs.plan.outputs.skip != 'true'
     runs-on: ${{ matrix.runner }}
@@ -256,6 +257,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - uses: nercone-dev/workflows/actions/cross@main
+        with:
+          cross: ${{ matrix.cross }}
+          target: ${{ matrix.target }}
       # Makes this job fast on the next run; the artifact is for the jobs of this one.
       - uses: Swatinem/rust-cache@v2
         with:
@@ -346,7 +351,7 @@ jobs:
           paths: ${{ steps.paths.outputs.paths }}
 
   python:
-    name: Build Python ${{ matrix.python }}${{ matrix.openssl != '' && format(', OpenSSL {0}', matrix.openssl) || '' }} (${{ matrix.platform }})
+    name: Build Python ${{ matrix.python }}${{ matrix.openssl != '' && format(', OpenSSL {0}', matrix.openssl) || '' }} (${{ matrix.platform }})${{ matrix.experimental && ' [experimental]' || '' }}
     needs: plan
     if: inputs.build-python && needs.plan.outputs.skip != 'true'
     runs-on: ${{ matrix.runner }}

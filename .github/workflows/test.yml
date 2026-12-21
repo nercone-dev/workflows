@@ -11,7 +11,7 @@ on:
       platforms:
         description: Platforms that must pass, separated by spaces (docs/platforms.md).
         type: string
-        default: linux-x86_64
+        default: x86_64-linux
       experimental-platforms:
         description: Platforms that run but may fail without failing the workflow.
         type: string
@@ -109,7 +109,7 @@ on:
       rust-target-checks:
         description: >-
           Cross-target checks of test-rust, one per line: a platform of platforms, a Rust target and
-          the arguments of cargo clippy (such as "macos-aarch64 aarch64-apple-ios -p app"). Each line
+          the arguments of cargo clippy (such as "aarch64-macos aarch64-apple-ios -p app"). Each line
           runs on its platform's runner, after cargo test. Empty skips them.
         type: string
         default: ""
@@ -370,7 +370,7 @@ jobs:
           docker-images: ${{ inputs.docker-images }}
 
   test-rust:
-    name: Test Rust (${{ matrix.platform }})
+    name: Test Rust (${{ matrix.platform }})${{ matrix.experimental && ' [experimental]' || '' }}
     needs: plan
     if: inputs.test-rust && needs.plan.outputs.skip != 'true'
     runs-on: ${{ matrix.runner }}
@@ -406,6 +406,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - uses: nercone-dev/workflows/actions/cross@main
+        with:
+          cross: ${{ matrix.cross }}
+          target: ${{ matrix.target }}
       - uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
           name: build-rust-${{ matrix.platform }}-${{ inputs.rust-profile }}
@@ -467,6 +471,10 @@ jobs:
           set -euo pipefail
           while read -r platform target args; do
             [ -n "$platform" ] || continue
+            # ARCH-PLATFORM is canonical; PLATFORM-ARCH is accepted too.
+            case "$platform" in
+              linux-*|macos-*|windows-*) platform="${platform#*-}-${platform%%-*}" ;;
+            esac
             # A line naming a platform that is not tested would never run.
             printf '%s' "$PLATFORMS" | jq -e --arg p "$platform" 'any(.[]; .platform == $p)' > /dev/null \
               || { echo "::error::rust-target-checks names $platform, which is not in platforms"; exit 1; }
@@ -654,7 +662,7 @@ jobs:
           command: check
 
   test-ffi:
-    name: Test FFI (${{ matrix.platform }})
+    name: Test FFI (${{ matrix.platform }})${{ matrix.experimental && ' [experimental]' || '' }}
     needs: plan
     if: inputs.test-ffi && needs.plan.outputs.skip != 'true'
     runs-on: ${{ matrix.runner }}
@@ -769,7 +777,7 @@ jobs:
           done
 
   test-python:
-    name: Test Python ${{ matrix.python }}${{ matrix.openssl != '' && format(', OpenSSL {0}', matrix.openssl) || '' }} (${{ matrix.platform }})
+    name: Test Python ${{ matrix.python }}${{ matrix.openssl != '' && format(', OpenSSL {0}', matrix.openssl) || '' }} (${{ matrix.platform }})${{ matrix.experimental && ' [experimental]' || '' }}
     needs: plan
     if: inputs.test-python && needs.plan.outputs.skip != 'true'
     runs-on: ${{ matrix.runner }}
@@ -977,7 +985,7 @@ jobs:
           tasks: ${{ inputs.android-test-tasks }}
 
   test-docker:
-    name: Test Docker ${{ matrix.image }} (${{ matrix.platform }})
+    name: Test Docker ${{ matrix.image }} (${{ matrix.platform }})${{ matrix.experimental && ' [experimental]' || '' }}
     needs: plan
     if: inputs.test-docker && needs.plan.outputs.skip != 'true'
     runs-on: ${{ matrix.runner }}

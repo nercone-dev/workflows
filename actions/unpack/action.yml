@@ -8,7 +8,7 @@ description: >-
 inputs:
   name:
     description: >-
-      The artifact's name, or a glob that matches several (such as build-rust-linux-x86_64-{dev,sets});
+      The artifact's name, or a glob that matches several (such as build-rust-x86_64-linux-{dev,sets});
       their archives are all unpacked.
     required: true
 

@@ -17,7 +17,7 @@ on:
       platforms:
         description: Platforms that must pass, separated by spaces (docs/platforms.md).
         type: string
-        default: linux-x86_64
+        default: x86_64-linux
       experimental-platforms:
         description: Platforms that run but may fail without failing the workflow.
         type: string
@@ -108,6 +108,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       platforms: ${{ steps.plan.outputs.platforms }}
+      native: ${{ steps.plan.outputs.native }}
       python: ${{ steps.plan.outputs.python }}
     steps:
       - id: plan
@@ -131,7 +132,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.platforms) }}
+        include: ${{ fromJSON(needs.plan.outputs.native) }}
     defaults:
       run:
         shell: bash

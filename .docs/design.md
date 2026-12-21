@@ -103,7 +103,7 @@ documentation of the first platform) runs them side by side, so the Build takes 
 its slowest unit; each unit is an artifact, and a job unpacks those it needs (`unpack` takes a
 glob, and archives with different file names merge into one directory). The units of a
 macOS platform still queue behind one another in the `runner-macos-latest` group ("macOS
-runner queue"), so on `macos-aarch64` splitting does not shorten the Build. *Set aside:*
+runner queue"), so on `aarch64-macos` splitting does not shorten the Build. *Set aside:*
 one job per feature set, whose shared dependencies would be built in each.
 
 **Required, not tolerant.** The first version made `build` an input that was off by default, and a
@@ -379,7 +379,7 @@ associative arrays or `${var,,}`).
 Every artifact of `release.yml` is uploaded through `actions/upload`, which puts its
 files in a directory named after the artifact, and every download uses `merge-multiple`.
 `package` relies on finding each build in `staging/NAME/` (`staging/python-any/`,
-`staging/rust-linux-x86_64/`). `actions/download-artifact` creates that directory only
+`staging/rust-x86_64-linux/`). `actions/download-artifact` creates that directory only
 when it downloads more than one artifact: with exactly one, it extracts the artifact
 into `path` itself (`artifacts.length === 1` in its `src/download-artifact.ts`), although
 its log still says that a directory will be created. A pure Python package builds only
@@ -464,3 +464,17 @@ one a release publishes, and the tests still install it on every version under t
 *Set aside:* `python-build: false` with a `uv build --python` of the caller's own in
 `python-test-command`: every caller that needs it would write the same step, and the
 build would no longer be the job's own check.
+
+## Cross-built platforms
+
+GitHub offers no runner for 32-bit x86, 32-bit ARM or RISC-V. A platform of the plan with
+`cross: true` therefore uses the runner of a 64-bit platform of the same OS, and `actions/cross`
+sets `CARGO_BUILD_TARGET` (plus the linker and, for ARM and RISC-V, a QEMU runner) in the job's
+environment. *Chosen:* the environment, because every `cargo` command of every job then builds
+for the target unchanged. *Set aside:* passing `--target` in each command (every job and every
+caller input would need it, and `PROFILE_DIR` paths would still differ). The cost is that the
+output moves to `target/TARGET/PROFILE`, which is why Python, the C ABI tests, Docker and
+benchmarks, which read `target/PROFILE` or need a native interpreter or CPU, skip cross-built
+platforms (the plan's `native` list) instead of running them under emulation. Jobs that run once use
+the first platform that is not cross-built (`primary`). RISC-V 32-bit is not offered: Rust has
+only tier 3 targets for it and no Linux or Windows toolchain exists to link them on a runner.

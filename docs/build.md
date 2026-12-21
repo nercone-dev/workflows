@@ -43,14 +43,14 @@ jobs:
   build:
     uses: nercone-dev/workflows/.github/workflows/build.yml@main
     with:
-      platforms: linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64
+      platforms: x86_64-linux aarch64-linux x86_64-macos aarch64-macos
       build-rust: true
       rust-profiles: ${{ inputs.profile || 'dev' }}
   test:
     needs: build
     uses: nercone-dev/workflows/.github/workflows/test.yml@main
     with:
-      platforms: linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64
+      platforms: x86_64-linux aarch64-linux x86_64-macos aarch64-macos
       test-rust: true
       rust-profile: ${{ inputs.profile || 'dev' }}
 ```
@@ -68,8 +68,8 @@ jobs:
     if: needs.plan.outputs.skip != 'true'
     uses: nercone-dev/workflows/.github/workflows/build.yml@main
     with:
-      platforms: linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64
-      experimental-platforms: windows-x86_64 windows-aarch64   # the benchmarks'
+      platforms: x86_64-linux aarch64-linux x86_64-macos aarch64-macos
+      experimental-platforms: x86_64-windows aarch64-windows   # the benchmarks'
       build-rust: true
       rust-profiles: release     # the tests' profile of this run, and the release's
       rust-wheels: true          # when the release builds wheels that carry a native library

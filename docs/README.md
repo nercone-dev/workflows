@@ -35,7 +35,7 @@ Every workflow takes these:
 
 | Input | Default | Meaning |
 |---|---|---|
-| `platforms` | `linux-x86_64` | Platforms that must pass, separated by spaces ([platforms.md](platforms.md)). Jobs that run once use the first. |
+| `platforms` | `x86_64-linux` | Platforms that must pass, separated by spaces ([platforms.md](platforms.md)). Jobs that run once use the first. |
 | `experimental-platforms` | | Platforms that run but may fail without failing the workflow |
 | `lfs` | `false` | Check out Git LFS files |
 | `submodules` | `false` | Check out submodules: `true`, or `recursive` for nested ones |

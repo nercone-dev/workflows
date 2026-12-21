@@ -1,0 +1,60 @@
+name: Cross
+description: >-
+  Prepares a job for a cross-built platform of the plan (docs/platforms.md): adds the Rust
+  target, installs the compiler and emulator it needs, and sets CARGO_BUILD_TARGET (and the
+  linker and test runner) for the job's later steps, so that cargo build, test and clippy build
+  for the target without further arguments. Does nothing for a platform that runs natively.
+
+inputs:
+  cross:
+    description: >-
+      "true" for a cross-built platform (the cross key of the plan); anything else does nothing.
+    default: "false"
+  target:
+    description: The Rust target of the platform (the plan's target key).
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - if: inputs.cross == 'true'
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+        [ -n "$TARGET" ] || { echo "::error::cross needs a target"; exit 1; }
+
+        # What each target needs: the apt packages of a Linux host, the linker,
+        # and the program that runs its binaries ("" when the host runs them).
+        packages=""
+        linker=""
+        runner=""
+        case "$TARGET" in
+          i686-unknown-linux-gnu)
+            packages="gcc-multilib" ;;
+          armv7-unknown-linux-gnueabihf)
+            packages="gcc-arm-linux-gnueabihf libc6-dev-armhf-cross qemu-user"
+            linker="arm-linux-gnueabihf-gcc"
+            runner="qemu-arm -L /usr/arm-linux-gnueabihf" ;;
+          riscv64gc-unknown-linux-gnu)
+            packages="gcc-riscv64-linux-gnu libc6-dev-riscv64-cross qemu-user"
+            linker="riscv64-linux-gnu-gcc"
+            runner="qemu-riscv64 -L /usr/riscv64-linux-gnu" ;;
+          i686-pc-windows-msvc) ;;
+          *) echo "::error::cross does not know the target $TARGET"; exit 1 ;;
+        esac
+
+        if [ -n "$packages" ]; then
+          sudo apt-get update
+          sudo apt-get install -y $packages
+        fi
+        rustup target add "$TARGET"
+
+        variable=$(printf '%s' "$TARGET" | tr 'a-z-' 'A-Z_')
+        {
+          echo "CARGO_BUILD_TARGET=$TARGET"
+          [ -z "$linker" ] || echo "CARGO_TARGET_${variable}_LINKER=$linker"
+          [ -z "$linker" ] || echo "CC_$(printf '%s' "$TARGET" | tr '-' '_')=$linker"
+          [ -z "$runner" ] || echo "CARGO_TARGET_${variable}_RUNNER=$runner"
+        } >> "$GITHUB_ENV"

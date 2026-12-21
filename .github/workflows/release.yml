@@ -16,7 +16,7 @@ on:
       platforms:
         description: Platforms the per-platform builds run on, separated by spaces (docs/platforms.md).
         type: string
-        default: linux-x86_64
+        default: x86_64-linux
       experimental-platforms:
         description: Platforms that are built but may fail without failing the workflow.
         type: string
@@ -100,7 +100,7 @@ on:
       rust-targets:
         description: >-
           Further targets build-rust builds, one per line: a platform of platforms and a Rust target
-          (such as "linux-x86_64 x86_64-unknown-linux-musl"). Each is built on its platform's runner
+          (such as "x86_64-linux x86_64-unknown-linux-musl"). Each is built on its platform's runner
           after the native build, into target/TARGET/PROFILE (docs/release.md, "build-rust").
         type: string
         default: ""
@@ -450,7 +450,7 @@ jobs:
           fi
 
   build-rust:
-    name: Build Rust (${{ matrix.platform }})
+    name: Build Rust (${{ matrix.platform }})${{ matrix.experimental && ' [experimental]' || '' }}
     needs: [plan, version]
     if: inputs.build-rust
     runs-on: ${{ matrix.runner }}
@@ -483,6 +483,10 @@ jobs:
           brew-packages: ${{ inputs.brew-packages }}
           choco-packages: ${{ inputs.choco-packages }}
       - uses: dtolnay/rust-toolchain@stable
+      - uses: nercone-dev/workflows/actions/cross@main
+        with:
+          cross: ${{ matrix.cross }}
+          target: ${{ matrix.target }}
       - uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
           name: build-rust-${{ matrix.platform }}-${{ inputs.rust-profile }}
@@ -502,6 +506,10 @@ jobs:
           set -euo pipefail
           while read -r platform target; do
             [ -n "$platform" ] || continue
+            # ARCH-PLATFORM is canonical; PLATFORM-ARCH is accepted too.
+            case "$platform" in
+              linux-*|macos-*|windows-*) platform="${platform#*-}-${platform%%-*}" ;;
+            esac
             # A line naming a platform that is not built would never run.
             printf '%s' "$PLATFORMS" | jq -e --arg p "$platform" 'any(.[]; .platform == $p)' > /dev/null \
               || { echo "::error::rust-targets names $platform, which is not in platforms"; exit 1; }
@@ -573,7 +581,7 @@ jobs:
           path: ${{ steps.doc.outputs.directory }}
 
   build-python:
-    name: Build Python (${{ inputs.python-native-library != '' && matrix.platform || 'any' }})
+    name: Build Python (${{ inputs.python-native-library != '' && matrix.platform || 'any' }})${{ matrix.experimental && ' [experimental]' || '' }}
     needs: [plan, version]
     if: inputs.build-python
     runs-on: ${{ matrix.runner }}
@@ -740,7 +748,7 @@ jobs:
           path: ${{ runner.temp }}/android
 
   build-docker:
-    name: Build Docker ${{ matrix.image }} (${{ matrix.platform }})
+    name: Build Docker ${{ matrix.image }} (${{ matrix.platform }})${{ matrix.experimental && ' [experimental]' || '' }}
     needs: [plan, version]
     if: inputs.build-docker
     runs-on: ${{ matrix.runner }}
@@ -1011,7 +1019,7 @@ jobs:
       # The first platform of the plan is not necessarily this runner's; the Linux x86_64 build is.
       - uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
-          name: build-rust-linux-x86_64-${{ inputs.rust-profile }}
+          name: build-rust-x86_64-linux-${{ inputs.rust-profile }}
       - name: cargo publish
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_API_TOKEN }}

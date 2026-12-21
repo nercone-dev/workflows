@@ -44,7 +44,7 @@ Two more checks run once, on the first platform, because they do not depend on i
 `rust-target-checks` whose first word is the job's platform,
 `cargo clippy --locked --profile <rust-profile> --target <target> <arguments> -- <rust-clippy-args>`.
 A line is `<platform> <target> <arguments>`, such as
-`macos-aarch64 aarch64-apple-ios-sim -p app` or `linux-x86_64 aarch64-linux-android -p app`.
+`aarch64-macos aarch64-apple-ios-sim -p app` or `x86_64-linux aarch64-linux-android -p app`.
 They check code that only compiles for other targets (mobile, another operating system)
 with the runner that has its SDK. A line naming a platform that is not in `platforms`
 fails the job.
