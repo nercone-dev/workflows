@@ -24,12 +24,6 @@ on:
         description: Check out submodules ("true", or "recursive" for nested ones); actions/checkout's input.
         type: string
         default: "false"
-      build:
-        description: >-
-          The run has a Build workflow (build.yml) before this one: its jobs unpack what it built
-          instead of building it (docs/build.md). One that finds nothing builds for itself.
-        type: boolean
-        default: false
       apt-packages:
         description: System packages for Ubuntu runners, separated by spaces.
         type: string
@@ -412,12 +406,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: nercone-dev/workflows/actions/rust-cache@main
+      - uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
-          build: ${{ inputs.build }}
           name: build-rust-${{ matrix.platform }}-${{ inputs.rust-profile }}
-          workspaces: ${{ inputs.rust-directory }}
-          key: test-rust-${{ matrix.platform }}
+          deployment: ${{ matrix.deployment }}
       - name: cargo fmt
         if: inputs.rust-fmt
         run: cargo fmt --all --check
@@ -519,12 +511,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - uses: nercone-dev/workflows/actions/rust-cache@main
+      - uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
-          build: ${{ inputs.build }}
           name: build-rust-${{ fromJSON(needs.plan.outputs.primary).platform }}-sets
-          workspaces: ${{ inputs.rust-directory }}
-          key: test-rust-features-${{ strategy.job-index }}
+          deployment: ${{ fromJSON(needs.plan.outputs.primary).deployment }}
       - if: inputs.rust-each-feature
         uses: taiki-e/install-action@cargo-hack
       # Warnings are denied: an import used only under another feature is a
@@ -626,12 +616,10 @@ jobs:
           brew-packages: ${{ inputs.brew-packages }}
           choco-packages: ${{ inputs.choco-packages }}
       - uses: dtolnay/rust-toolchain@stable
-      - uses: nercone-dev/workflows/actions/rust-cache@main
+      - uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
-          build: ${{ inputs.build }}
           name: build-rust-${{ fromJSON(needs.plan.outputs.primary).platform }}-docs
-          workspaces: ${{ inputs.rust-directory }}
-          key: test-rust-docs
+          deployment: ${{ fromJSON(needs.plan.outputs.primary).deployment }}
       - name: cargo doc
         run: cargo doc --workspace --no-deps --locked --profile "$PROFILE" $RUST_FEATURES
 
@@ -701,13 +689,16 @@ jobs:
           choco-packages: ${{ inputs.choco-packages }}
       - if: inputs.ffi-build-command == ''
         uses: dtolnay/rust-toolchain@stable
-      - if: inputs.ffi-build-command == ''
-        uses: nercone-dev/workflows/actions/rust-cache@main
+      - if: inputs.ffi-build-command == '' && inputs.ffi-directory == ''
+        uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
-          # The Build prepares rust-directory only.
-          build: ${{ inputs.build && inputs.ffi-directory == '' }}
           name: build-rust-${{ matrix.platform }}-${{ inputs.rust-profile }}
-          workspaces: ${{ inputs.ffi-directory || inputs.rust-directory }}
+          deployment: ${{ matrix.deployment }}
+      # The Build builds rust-directory only; a Cargo workspace of its own has nothing to unpack.
+      - if: inputs.ffi-build-command == '' && inputs.ffi-directory != ''
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.ffi-directory }}
           key: test-ffi-${{ matrix.platform }}
       # The headers do not depend on the platform, so they are checked on the first.
       - name: Check the headers
@@ -814,12 +805,10 @@ jobs:
       - if: inputs.python-native
         uses: dtolnay/rust-toolchain@stable
       - if: inputs.python-native
-        uses: nercone-dev/workflows/actions/rust-cache@main
+        uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
-          build: ${{ inputs.build }}
           name: build-rust-${{ matrix.platform }}-${{ inputs.rust-profile }}
-          workspaces: ${{ inputs.rust-directory }}
-          key: test-python-${{ matrix.platform }}
+          deployment: ${{ matrix.deployment }}
       - name: Build the Rust library
         if: inputs.python-native
         working-directory: ${{ inputs.rust-directory }}
@@ -841,7 +830,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           directory: ${{ inputs.python-directory }}
-          artifact: ${{ inputs.build && format('build-python-{0}{1}-{2}', matrix.python, matrix.openssl != '' && format('-openssl{0}', matrix.openssl) || '', matrix.platform) || '' }}
+          artifact: ${{ format('build-python-{0}{1}-{2}', matrix.python, matrix.openssl != '' && format('-openssl{0}', matrix.openssl) || '', matrix.platform) }}
       - name: Check the lock file
         run: if [ -f uv.lock ]; then uv lock --check; else echo "no uv.lock"; fi
       - name: Build the package
@@ -979,13 +968,10 @@ jobs:
         with:
           packages: platform-tools ndk;${{ inputs.android-ndk }}
       - uses: gradle/actions/setup-gradle@v6
-      - id: unpack
-        if: inputs.build
-        uses: nercone-dev/workflows/actions/unpack@main
+      - uses: nercone-dev/workflows/actions/unpack@main
         with:
           name: build-android
-      - if: steps.unpack.outputs.restored == 'true'
-        uses: nercone-dev/workflows/actions/stamp@main
+      - uses: nercone-dev/workflows/actions/stamp@main
       - uses: nercone-dev/workflows/actions/gradle@main
         with:
           tasks: ${{ inputs.android-test-tasks }}

@@ -55,12 +55,6 @@ on:
         description: The base name of the release files. Empty is the repository name.
         type: string
         default: ""
-      build:
-        description: >-
-          The run has a Build workflow (build.yml) before this one: its jobs unpack what it built
-          instead of building it (docs/build.md). One that finds nothing builds for itself.
-        type: boolean
-        default: false
 
       # version
       version:
@@ -396,8 +390,13 @@ jobs:
               Cargo.toml)
                 toml "$file" workspace.package package
                 # Path dependencies between the crates of the workspace carry the
-                # version too, which crates.io requires and resolves.
-                sed -i "/^\[workspace\.dependencies\]\$/,/^\[/{/path = /s/version = \"[^\"]*\"/version = \"$VERSION\"/;}" "$file"
+                # version too, which crates.io requires and resolves: in
+                # [workspace.dependencies] and in the dependency tables of a crate.
+                awk -v version="$VERSION" '
+                  /^\[/ { dependencies = ($0 ~ /^\[(workspace\.|dev-|build-|target\..*\.)?dependencies\]$/) }
+                  dependencies && /path = / { gsub(/version = "[^"]*"/, "version = \"" version "\"") }
+                  { print }
+                ' "$file" > "$file.new" && mv "$file.new" "$file"
                 (cd "$directory" && cargo update --workspace)
                 ;;
               package.json)
@@ -484,14 +483,10 @@ jobs:
           brew-packages: ${{ inputs.brew-packages }}
           choco-packages: ${{ inputs.choco-packages }}
       - uses: dtolnay/rust-toolchain@stable
-      - uses: nercone-dev/workflows/actions/rust-cache@main
+      - uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
-          # Not on macOS: these jobs set MACOSX_DEPLOYMENT_TARGET, which the Build does not,
-          # and cargo's fingerprints do not include it.
-          build: ${{ inputs.build && matrix.os != 'macos' }}
           name: build-rust-${{ matrix.platform }}-${{ inputs.rust-profile }}
-          workspaces: ${{ inputs.rust-directory }}
-          key: build-rust-${{ matrix.platform }}
+          deployment: ${{ matrix.deployment }}
       - name: cargo build
         env:
           BUILD_ARGS: ${{ inputs.rust-build-args }}
@@ -562,12 +557,10 @@ jobs:
           brew-packages: ${{ inputs.brew-packages }}
           choco-packages: ${{ inputs.choco-packages }}
       - uses: dtolnay/rust-toolchain@stable
-      - uses: nercone-dev/workflows/actions/rust-cache@main
+      - uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
-          build: ${{ inputs.build }}
           name: build-rust-${{ fromJSON(needs.plan.outputs.primary).platform }}-${{ inputs.rust-profile }}
-          workspaces: ${{ inputs.rust-directory }}
-          key: build-rust-docs
+          deployment: ${{ fromJSON(needs.plan.outputs.primary).deployment }}
       - name: cargo doc
         id: doc
         run: |
@@ -626,13 +619,12 @@ jobs:
       - if: inputs.python-native-library != ''
         uses: dtolnay/rust-toolchain@stable
       - if: inputs.python-native-library != ''
-        uses: nercone-dev/workflows/actions/rust-cache@main
+        uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
-          # Not in the manylinux container (other paths) and not on macOS (deployment target).
-          build: ${{ inputs.build && matrix.container == '' && matrix.os != 'macos' }}
-          name: build-rust-${{ matrix.platform }}-${{ inputs.rust-profile }}
-          workspaces: ${{ inputs.rust-directory }}
-          key: build-python-${{ matrix.platform }}
+          # A Linux wheel is built in the manylinux container, whose paths the Build's
+          # "wheel" unit (build-rust-wheels) has as well.
+          name: build-rust-${{ matrix.platform }}-${{ matrix.container != '' && 'wheel' || inputs.rust-profile }}
+          deployment: ${{ matrix.deployment }}
       - name: Build the library into the package
         if: inputs.python-native-library != ''
         working-directory: ${{ inputs.rust-directory }}
@@ -702,13 +694,10 @@ jobs:
         with:
           packages: platform-tools ndk;${{ inputs.android-ndk }}
       - uses: gradle/actions/setup-gradle@v6
-      - id: unpack
-        if: inputs.build
-        uses: nercone-dev/workflows/actions/unpack@main
+      - uses: nercone-dev/workflows/actions/unpack@main
         with:
           name: build-android
-      - if: steps.unpack.outputs.restored == 'true'
-        uses: nercone-dev/workflows/actions/stamp@main
+      - uses: nercone-dev/workflows/actions/stamp@main
       - uses: nercone-dev/workflows/actions/gradle@main
         with:
           tasks: ${{ inputs.android-build-tasks }}
@@ -1020,12 +1009,9 @@ jobs:
           apt-packages: ${{ inputs.apt-packages }}
       - uses: dtolnay/rust-toolchain@stable
       # The first platform of the plan is not necessarily this runner's; the Linux x86_64 build is.
-      - uses: nercone-dev/workflows/actions/rust-cache@main
+      - uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
-          build: ${{ inputs.build }}
           name: build-rust-linux-x86_64-${{ inputs.rust-profile }}
-          workspaces: ${{ inputs.rust-directory }}
-          key: publish-rust
       - name: cargo publish
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_API_TOKEN }}
@@ -1130,7 +1116,6 @@ jobs:
       apt-packages: ${{ inputs.apt-packages }}
       brew-packages: ${{ inputs.brew-packages }}
       choco-packages: ${{ inputs.choco-packages }}
-      build: ${{ inputs.build }}
       bench-rust: ${{ inputs.bench-rust }}
       bench-python: ${{ inputs.bench-python }}
       rust-directory: ${{ inputs.rust-directory }}

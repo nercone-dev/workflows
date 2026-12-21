@@ -41,8 +41,7 @@ share an artifact differ only in what they do on top of it.
 and filled when a job *ends*: jobs that start together, as these do, all miss. An artifact
 belongs to the run and exists when the Build job has finished, which is exactly the order
 the jobs run in; and a failed Build stops what would have run on a broken base. rust-cache
-stays in the Build jobs (and is the fallback of the others), so that the next run's Build
-starts warm.
+stays in the Build jobs, so that the next run's Build starts warm.
 
 **The environment, not the product.** What is packed is the target directory with
 dependencies and the downloaded crates, the virtual environment, Gradle's state; not the
@@ -68,14 +67,25 @@ nextest archive`, which packs test binaries but not the dependencies of the othe
 and touching the *target* directory instead of the sources, which would make stale builds
 look fresh.
 
-**A separate workflow, called by the caller.** `test.yml` could have started the Build
-itself. The caller does it instead (`build.yml`, then `test.yml` with `build: true`) because
-one Build serves the tests and the release of a run (the caller's `release.yml` calls its
-`test.yml`, and the release then unpacks what the test's Build made), and because a job of a
-reusable workflow cannot be told from outside to wait for another call's job. The cost is
-that a caller repeats the inputs that say what is built (`platforms`, `apt-packages`,
-`python-versions`): they must agree, since an environment is only valid on the runner and
-with the system packages it was made with.
+**The Build is a job of the caller, and the jobs after it presuppose it.** The caller's `test.yml`
+and `release.yml` each have a job `build` that calls `build.yml`, directly in the workflow, with
+every platform and architecture the later jobs use (macOS and Windows included), and the jobs
+after it `need` it. `test.yml` could have started the Build itself; the caller does it instead
+because one Build serves the tests and the release of a run (the caller's `release.yml` has the
+Build, and calls its `test.yml` with `build: false` so that it is not made twice), and because a
+job of a reusable workflow cannot be told from outside to wait for another call's job. The cost
+is that a caller repeats the inputs that say what is built (`platforms`, `apt-packages`,
+`python-versions`): they must agree, since an environment is only valid on the runner and with
+the system packages it was made with. *Set aside:* a Build left out for some platforms. GitHub's
+macOS runners are scarce, and the Build used to leave them out, so their jobs prepared for
+themselves; that made two ways to prepare a job, one of them untested whenever the Build covered
+the platform, and macOS, the slowest to build on, did not profit. Every platform that is tested or
+released is now built once, and by the Build only.
+
+**The same environment in the Build and the jobs.** A job must find what it unpacks valid: the same
+paths, and the same `MACOSX_DEPLOYMENT_TARGET`, which Cargo's fingerprints do not include
+(`actions/reuse-rust` sets it). A Linux wheel is built in a manylinux container with other paths, so
+the Build has a `wheel` unit made in that container (`rust-wheels`) for the release to unpack.
 
 **Lean units.** A unit makes only what the jobs that unpack it use, because every byte is
 downloaded and unpacked by each of them: the tests' profile has the tests and clippy, the release
@@ -96,12 +106,15 @@ macOS platform still queue behind one another in the `runner-macos-latest` group
 runner queue"), so on `macos-aarch64` splitting does not shorten the Build. *Set aside:*
 one job per feature set, whose shared dependencies would be built in each.
 
-**Optional and tolerant.** `build` is off by default, so every caller keeps working
-unchanged, and a job that finds no artifact (the Build was off, an experimental platform
-failed, a re-run came after the one-day retention) prepares for itself as it did. The
-download step of a missing artifact fails and is allowed to (`continue-on-error`): asking
-whether the artifact exists first needs `actions: read`, which no caller grants (see "No
-permissions in the shared workflows"). The cost is an error annotation on that step.
+**Required, not tolerant.** The first version made `build` an input that was off by default, and a
+job that found no artifact prepared for itself. That kept every caller working, but every job had two
+paths, and the one that ran when the Build failed was seldom the one anyone had looked at. A job that
+finds no artifact now fails, saying which: the Build failed or did not build that platform, or a re-run
+came after the one-day retention (re-run the whole workflow). The download step of a missing artifact
+fails and is allowed to (`continue-on-error`) so that the next step can say it: asking whether the
+artifact exists first needs `actions: read`, which no caller grants (see "No permissions in the shared
+workflows"). The one exception is `ffi-directory`, a Cargo workspace of its own, which the Build does
+not build and `test-ffi` prepares with Swatinem's rust-cache.
 
 **What is left out**, and why, is in [docs/build.md](../docs/build.md): Miri (nightly
 builds everything again), every feature alone (different units per feature, and

@@ -30,12 +30,6 @@ on:
         description: Check out submodules ("true", or "recursive" for nested ones); actions/checkout's input.
         type: string
         default: "false"
-      build:
-        description: >-
-          The run has a Build workflow (build.yml) before this one: its jobs unpack what it built
-          instead of building it (docs/build.md). One that finds nothing builds for itself.
-        type: boolean
-        default: false
       apt-packages:
         description: System packages for Ubuntu runners, separated by spaces.
         type: string
@@ -155,12 +149,10 @@ jobs:
           brew-packages: ${{ inputs.brew-packages }}
           choco-packages: ${{ inputs.choco-packages }}
       - uses: dtolnay/rust-toolchain@stable
-      - uses: nercone-dev/workflows/actions/rust-cache@main
+      - uses: nercone-dev/workflows/actions/reuse-rust@main
         with:
-          build: ${{ inputs.build }}
           name: build-rust-${{ matrix.platform }}-release
-          workspaces: ${{ inputs.rust-directory }}
-          key: bench-rust-${{ matrix.platform }}
+          deployment: ${{ matrix.deployment }}
       - name: Set the environment
         env:
           BENCH_ENV: ${{ inputs.bench-env }}
@@ -231,7 +223,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           directory: ${{ inputs.python-directory }}
-          artifact: ${{ inputs.build && format('build-python-{0}-{1}', matrix.python, matrix.platform) || '' }}
+          artifact: ${{ format('build-python-{0}-{1}', matrix.python, matrix.platform) }}
       - name: Set the environment
         env:
           BENCH_ENV: ${{ inputs.bench-env }}

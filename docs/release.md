@@ -93,7 +93,7 @@ moves the tag onto that commit. Everything after it builds that commit.
 | File | What is written |
 |---|---|
 | `pyproject.toml` | `version` of `[project]`; `uv lock` when `uv.lock` is beside it |
-| `Cargo.toml` | `version` of `[workspace.package]`, or else of `[package]`, and the `version` of the path dependencies in `[workspace.dependencies]`; `cargo update --workspace` |
+| `Cargo.toml` | `version` of `[workspace.package]`, or else of `[package]`, and the `version` of the path dependencies in `[workspace.dependencies]` and in the dependency tables of the file (name each member's `Cargo.toml` in `version-files` too); `cargo update --workspace` |
 | `package.json` | `npm pkg set version=`; the lock file when there is one |
 | `build.gradle.kts` | `versionName`, and `versionCode` = `MAJOR * 10000 + MINOR * 100 + PATCH` |
 
@@ -203,7 +203,7 @@ A second run for the same release replaces the files it attaches.
 
 ## publish-rust and publish-python
 
-`cargo publish --locked <rust-features> <rust-publish-args>` in `rust-directory`, and
+`cargo publish --locked <rust-features> <rust-publish-args>` in `rust-directory` (`rust-publish-args: --workspace` publishes every member, dependencies first; the path dependencies between them need a `version`), and
 `uv publish` of every `build-python` file. A version that is already on crates.io, or a
 file already on PyPI, is skipped, so a second run for the same release does no harm.
 

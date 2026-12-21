@@ -1,9 +1,9 @@
 name: Unpack
 description: >-
   Downloads an artifact made by actions/pack in this run and unpacks it at the paths it was
-  packed from. A run without that artifact (the build was off, or failed on an
-  experimental platform, or the run is a re-run after the artifact expired) is not an
-  error: the output tells the caller to prepare for itself.
+  packed from. The run's Build (build.yml) makes every artifact a job unpacks, so a job that
+  finds none fails: the Build failed or did not build that platform, or the run is a re-run
+  after the artifact expired (re-run the whole workflow then).
 
 inputs:
   name:
@@ -12,15 +12,10 @@ inputs:
       their archives are all unpacked.
     required: true
 
-outputs:
-  restored:
-    description: '"true" when the archive was unpacked, otherwise "false".'
-    value: ${{ steps.unpack.outputs.restored }}
-
 runs:
   using: composite
   steps:
-    # An artifact that does not exist fails this step; the run goes on.
+    # The failure of a missing artifact is reported by the next step, with the name.
     - id: download
       uses: actions/download-artifact@v8
       continue-on-error: true
@@ -28,7 +23,7 @@ runs:
         pattern: ${{ inputs.name }}
         merge-multiple: true
         path: ${{ runner.temp }}/unpack
-    - id: unpack
+    - name: Unpack
       shell: bash
       env:
         NAME: ${{ inputs.name }}
@@ -39,9 +34,8 @@ runs:
         shopt -s nullglob
         archives=("$directory"/*.tar.zst "$directory"/*.tar.gz)
         if [ "$DOWNLOADED" != success ] || [ ${#archives[@]} -eq 0 ]; then
-          echo "::notice::no artifact $NAME in this run; preparing without it"
-          echo "restored=false" >> "$GITHUB_OUTPUT"
-          exit 0
+          echo "::error::no artifact $NAME in this run: the Build did not make it, or it has expired"
+          exit 1
         fi
         for archive in "${archives[@]}"; do
           case "$archive" in
@@ -50,4 +44,3 @@ runs:
           esac
         done
         rm -rf "$directory"
-        echo "restored=true" >> "$GITHUB_OUTPUT"

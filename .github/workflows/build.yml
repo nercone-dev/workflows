@@ -1,11 +1,12 @@
 name: Build
 
-# Prepares what the jobs of test.yml, release.yml and bench.yml of the same run
-# would each prepare for themselves: the compiled dependencies of a Rust workspace,
-# the Python environment, the Gradle and Rust build of an Android application. It
-# builds every combination those jobs use and uploads each as an artifact; they
-# unpack it instead of building again (their `build` input). Each job is off until its
-# input of the same name is true. docs/build.md lists the inputs and the artifacts,
+# The Build of a run: what the jobs of test.yml, release.yml and bench.yml of the same
+# run need, built once for every platform and combination they use: the compiled
+# dependencies and workspace of a Rust project, the Python environment, the Gradle and
+# Rust build of an Android application. Each is uploaded as an artifact, and those jobs
+# unpack it instead of building; they presuppose it. A caller has a `build` job that
+# calls this workflow, directly in its own workflow, and its other jobs need it. Each job
+# here is off until its input of the same name is true. docs/build.md lists the inputs and the artifacts,
 # and .docs/design.md says why the workflows are split this way.
 
 on:
@@ -36,6 +37,10 @@ on:
         description: >-
           Environment variables for every job, one NAME=value per line, set after the system
           packages are installed (for build settings such as a compiler's target list).
+        type: string
+        default: ""
+      dnf-packages:
+        description: System packages for the manylinux containers (rust-wheels), separated by spaces.
         type: string
         default: ""
       brew-packages:
@@ -84,6 +89,13 @@ on:
         default: -D warnings
       rust-docs:
         description: Also build the documentation (cargo doc) on the first platform, with the first profile.
+        type: boolean
+        default: false
+      rust-wheels:
+        description: >-
+          Also build the library (cargo build --lib) in the manylinux container of every Linux
+          platform, with the first profile: where the release builds the wheels that carry it.
+          Needs dnf-packages for what the build needs.
         type: boolean
         default: false
 
@@ -182,9 +194,10 @@ jobs:
           PROFILES: ${{ inputs.rust-profiles }}
           SETS: ${{ inputs.rust-feature-sets }}
           DOCS: ${{ inputs.rust-docs }}
+          WHEELS: ${{ inputs.rust-wheels }}
         run: |
           set -euo pipefail
-          rust=$(jq -cn --argjson platforms "$PLATFORMS" --arg profiles "$PROFILES" --arg sets "$SETS" --arg docs "$DOCS" '
+          rust=$(jq -cn --argjson platforms "$PLATFORMS" --arg profiles "$PROFILES" --arg sets "$SETS" --arg docs "$DOCS" --arg wheels "$WHEELS" '
             ([$profiles | splits("\\s+")] | map(select(. != ""))) as $profiles
             | if ($profiles | length) == 0 then error("rust-profiles is empty") else . end
             | [$platforms[] as $platform
@@ -192,7 +205,9 @@ jobs:
                  (if ($sets | gsub("\\s"; "") != "") and $platform.platform == $platforms[0].platform
                   then $platform + {unit: "sets", kind: "sets"} else empty end),
                  (if $docs == "true" and $platform.platform == $platforms[0].platform
-                  then $platform + {unit: "docs", kind: "docs"} else empty end)]')
+                  then $platform + {unit: "docs", kind: "docs"} else empty end),
+                 (if $wheels == "true" and $platform.container != ""
+                  then $platform + {unit: "wheel", kind: "wheel"} else empty end)]')
           echo "rust=$rust" >> "$GITHUB_OUTPUT"
 
   rust:
@@ -200,6 +215,7 @@ jobs:
     needs: plan
     if: inputs.build-rust && needs.plan.outputs.skip != 'true'
     runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.kind == 'wheel' && matrix.container || '' }}
     continue-on-error: ${{ matrix.experimental }}
     # See .docs/design.md, "macOS runner queue".
     concurrency:
@@ -213,6 +229,9 @@ jobs:
       run:
         shell: bash
         working-directory: ${{ inputs.rust-directory }}
+    # Every job that builds on this one sets the same (actions/reuse-rust).
+    env:
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -221,10 +240,17 @@ jobs:
           lfs: ${{ inputs.lfs }}
           submodules: ${{ inputs.submodules }}
           persist-credentials: false
+      - name: Prepare the container
+        if: matrix.kind == 'wheel'
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          # Python is for finding the target directory below, where jq may be missing.
+          echo "/opt/python/cp312-cp312/bin" >> "$GITHUB_PATH"
       - uses: nercone-dev/workflows/actions/setup@main
         with:
           environment-variables: ${{ inputs.environment-variables }}
           apt-packages: ${{ inputs.apt-packages }}
+          dnf-packages: ${{ inputs.dnf-packages }}
           brew-packages: ${{ inputs.brew-packages }}
           choco-packages: ${{ inputs.choco-packages }}
       - uses: dtolnay/rust-toolchain@stable
@@ -283,6 +309,14 @@ jobs:
             fi
             echo "::endgroup::"
           done <<< "$SETS"
+      # What the release builds into a wheel, in the container it is built in.
+      - name: Build what the wheels carry
+        if: matrix.kind == 'wheel'
+        env:
+          PROFILES: ${{ inputs.rust-profiles }}
+        run: |
+          export CARGO_INCREMENTAL=0
+          cargo build --lib --locked --profile "${PROFILES%% *}" $RUST_FEATURES
       - name: Build the documentation
         if: matrix.kind == 'docs'
         env:
@@ -297,7 +331,11 @@ jobs:
           set -euo pipefail
           {
             echo "paths<<EOF"
-            cargo metadata --no-deps --format-version 1 | jq -r .target_directory | tr -d '\r'
+            if command -v jq > /dev/null; then
+              cargo metadata --no-deps --format-version 1 | jq -r .target_directory | tr -d '\r'
+            else
+              cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])'
+            fi
             echo "${CARGO_HOME:-$HOME/.cargo}/registry"
             echo "${CARGO_HOME:-$HOME/.cargo}/git"
             echo "EOF"

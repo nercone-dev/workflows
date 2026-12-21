@@ -1,9 +1,9 @@
 # build.yml
 
-Prepares, once per run, what the jobs of [test.yml](test.md), [release.yml](release.md) and
-[bench.yml](bench.md) would otherwise each prepare for themselves, and uploads it as
-artifacts. Those jobs unpack the artifact instead of building again, when they are told
-that the run has a Build (`build: true`).
+The Build of a run. It builds, once and for every platform and architecture the later jobs use, what
+the jobs of [test.yml](test.md), [release.yml](release.md) and [bench.yml](bench.md) would otherwise each build
+for themselves, and uploads it as artifacts. Those jobs presuppose it: they unpack the artifact, and fail
+when there is none. The caller has the Build as a job of its own workflow, and every job after it needs it.
 
 What is prepared is the environment, not the product:
 
@@ -11,6 +11,7 @@ What is prepared is the environment, not the product:
 |---|---|---|---|
 | `build-rust-PLATFORM-PROFILE` | `build-rust` | The Cargo target directory and the downloaded crates built with that profile. The first of `rust-profiles` (the tests') has everything, tests and `cargo clippy` included; the others (the release's) only what a release builds |
 | `build-rust-PLATFORM-sets` | `build-rust` | What the feature sets build and lint, on the first platform only |
+| `build-rust-PLATFORM-wheel` | `build-rust` (`rust-wheels`) | What `cargo build --lib` makes in the manylinux container of a Linux platform, with the first profile | `build-python` of `release.yml` (native library, Linux) |
 | `build-rust-PLATFORM-docs` | `build-rust` | What `cargo doc` builds, on the first platform only (`rust-docs`) | `test-rust`, `test-rust-features`, `test-rust-docs`, `test-ffi`, `test-python` (`python-native`), `build-rust`, `build-rust-docs`, `build-python` (native), `publish-rust`, `bench-rust` |
 | `build-python-VERSION[-opensslLINE]-PLATFORM` | `build-python` | Python, uv's cache and the project's `.venv` | `test-python`, `bench-python` |
 | `build-android` | `build-android` | The target directory of the Android crates, Gradle's caches and the build output of the modules | `test-android`, `build-android` |
@@ -19,48 +20,76 @@ A job unpacks only the artifact it needs: the tests the one of their profile, `t
 `sets` one, `test-rust-docs` the `docs` one, a release build the one of its profile. The artifacts of a
 platform overlay one another in the same target directory.
 
-Artifacts are kept for a day, which is enough for the run and its re-runs. A job that does
-not find its artifact (the Build was not run, failed on an experimental platform, or a
-re-run came after the artifact expired) prepares for itself exactly as it did before; the
-download step then logs a notice. Docker images are not prepared: `build-docker` and
-`test-docker` already share their layers through the GitHub Actions cache of buildx.
+Artifacts are kept for a day, which is enough for the run and its re-runs; re-run the whole workflow, the
+Build included, after that. A job that does not find its artifact (the Build failed, or did not build
+that platform) fails and names it. A platform that is listed in `experimental-platforms` may fail in the
+Build, and its later jobs then fail too, which they may as experimental ones.
+
+Docker images are not prepared: `build-docker` and `test-docker` already share their layers through the
+GitHub Actions cache of buildx.
 
 ## Using it
 
-Every caller's `test.yml` starts with the Build and tells the tests to use it: Build, Test and
-Release are separate stages, and what the first prepares the others use.
-The Build makes the tests faster; it does not gate them (`if: ${{ !cancelled() }}` on the test job),
-so a Build that fails or waits for a scarce runner does not stop them from preparing for themselves. The inputs
-that say what is built are the same ones the tests and the release take.
+The caller's `test.yml` and `release.yml` each start with a job `build` that calls `build.yml`, directly
+in the workflow, and every other job of them needs it. A Build that fails fails what needs it: the jobs
+after it do not prepare for themselves, there is one way to prepare them. Say in `platforms` and
+`experimental-platforms` every platform any later job runs on, Windows benchmarks included, and give it
+the same `apt-packages`, `python-versions` and the like as those jobs, since an environment is only
+valid on the runner and with the system packages it was made with.
 
 ```yaml
+# test.yml
 jobs:
   build:
     uses: nercone-dev/workflows/.github/workflows/build.yml@main
     with:
-      platforms: linux-x86_64 macos-aarch64
+      platforms: linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64
       build-rust: true
-      # The tests' profile first; the release's only in a run for a release.
-      rust-profiles: ${{ (github.ref_type == 'tag' || github.event_name == 'release') && 'dev release' || 'dev' }}
+      rust-profiles: ${{ inputs.profile || 'dev' }}
   test:
     needs: build
-    if: ${{ !cancelled() }}
     uses: nercone-dev/workflows/.github/workflows/test.yml@main
     with:
-      platforms: linux-x86_64 macos-aarch64
-      build: true
+      platforms: linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64
       test-rust: true
+      rust-profile: ${{ inputs.profile || 'dev' }}
 ```
 
-The caller's `release.yml` calls its `test.yml`, so the Build of that run is the one the
-release uses: give `release.yml` `build: true` too. A release run that has no Build
-(`release.yml` called alone, say for Docker images on a schedule) just prepares for itself.
+The caller's `release.yml` has the Build too, and calls its own `test.yml` in the release profile; that
+`test.yml` has an input (`build`, default `true`) that turns its own `build` job off, because the
+release's Build is the one that serves both:
 
-Leave macOS platforms out of the Build's `platforms`: GitHub's macOS runners are scarce, and a Build
-that waits for one delays everything after it. Their jobs find no artifact and prepare for themselves.
+```yaml
+# release.yml
+jobs:
+  plan: ...
+  build:
+    needs: plan
+    if: needs.plan.outputs.skip != 'true'
+    uses: nercone-dev/workflows/.github/workflows/build.yml@main
+    with:
+      platforms: linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64
+      experimental-platforms: windows-x86_64 windows-aarch64   # the benchmarks'
+      build-rust: true
+      rust-profiles: release     # the tests' profile of this run, and the release's
+      rust-wheels: true          # when the release builds wheels that carry a native library
+  test:
+    needs: build
+    uses: ./.github/workflows/test.yml
+    with:
+      profile: release
+      build: false
+  release:
+    needs: test
+    uses: nercone-dev/workflows/.github/workflows/release.yml@main
+```
 
-Run the Build with the same `platforms`, `apt-packages` and the like as the jobs that use
-it: an environment is only valid on the runner and with the system packages it was made with.
+The jobs unpack by artifact name, `build-rust-PLATFORM-PROFILE` and so on, so the Build must have
+built the platforms and the profile they ask for: the release's `rust-profile` is the profile of the
+Build's first `rust-profiles`.
+
+A macOS platform is built with `MACOSX_DEPLOYMENT_TARGET` from [platforms.md](platforms.md) in every unit,
+and the jobs that unpack it set the same: Cargo's fingerprints do not include it.
 
 ## Inputs
 
@@ -75,6 +104,7 @@ The common inputs ([README.md](README.md#common-inputs)) work as in the other wo
 | `rust-clippy` | `true` | Also `cargo clippy`, which makes artifacts of its own |
 | `rust-clippy-args` | `-D warnings` | After `--` |
 | `rust-docs` | `false` | Also `cargo doc` on the first platform |
+| `rust-wheels` | `false` | Also `cargo build --lib` in the manylinux container of every Linux platform, with the first profile; `dnf-packages` installs what it needs there |
 | `build-python` | `false` | One environment per platform, Python version and OpenSSL version |
 | `python-directory`, `python-versions`, `python-platforms` | as in `test.yml` | |
 | `openssl-versions`, `openssl-repository`, `openssl-variable` | as in `test.yml` | |
@@ -92,9 +122,8 @@ The common inputs ([README.md](README.md#common-inputs)) work as in the other wo
 - **Tools** such as cargo-hack and cargo-deny are installed from prebuilt binaries in a few
   seconds, about as long as unpacking them would take.
 - Go, Swift and JavaScript jobs have no build environment of size.
-- **macOS and manylinux in `release.yml`.** `build-rust` and `build-python` on macOS set
-  `MACOSX_DEPLOYMENT_TARGET`, which Cargo's fingerprints do not include, and the manylinux
-  container of `build-python` has other paths; they prepare for themselves.
+- **`ffi-directory`** of `test-ffi`, a Cargo workspace other than `rust-directory`, which the Build does not build; the job
+  prepares it with Swatinem's rust-cache.
 - **The workspace itself.** A version commit of a release changes the version of the
   workspace crates, so they are built again; the dependencies, which are most of the time,
   are not.
