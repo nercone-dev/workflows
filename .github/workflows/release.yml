@@ -284,6 +284,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       platforms: ${{ steps.plan.outputs.platforms }}
+      native: ${{ steps.plan.outputs.native }}
       primary: ${{ steps.plan.outputs.primary }}
       docker: ${{ steps.plan.outputs.docker }}
       images: ${{ steps.plan.outputs.images }}
@@ -532,8 +533,14 @@ jobs:
           patterns=($ARTIFACTS)
           set +f
           for pattern in "${patterns[@]}"; do
+            # A cross-built platform writes to target/TARGET/PROFILE
+            # (actions/cross); a glob cannot span that extra directory.
+            if [ -n "${CARGO_BUILD_TARGET:-}" ] && [[ "$pattern" == target/* && "$pattern" != "target/$CARGO_BUILD_TARGET/"* ]]; then
+              pattern="target/$CARGO_BUILD_TARGET/${pattern#target/}"
+            fi
             matches=($pattern)
-            [ ${#matches[@]} -gt 0 ] || { echo "::error::$pattern matches nothing"; exit 1; }
+            # nullglob keeps a path without wildcards whether it exists or not.
+            [ ${#matches[@]} -gt 0 ] && [ -e "${matches[0]}" ] || { echo "::error::$pattern matches nothing"; exit 1; }
             cp -R "${matches[@]}" "$RUNNER_TEMP/rust/"
           done
           find "$RUNNER_TEMP/rust" -type f | sort
@@ -595,8 +602,8 @@ jobs:
       fail-fast: false
       matrix:
         # A pure Python package is built once; one that carries a native
-        # library, once per platform.
-        include: ${{ inputs.python-native-library != '' && fromJSON(needs.plan.outputs.platforms) || fromJSON(format('[{0}]', needs.plan.outputs.primary)) }}
+        # library, once per platform that is not cross-built.
+        include: ${{ inputs.python-native-library != '' && fromJSON(needs.plan.outputs.native) || fromJSON(format('[{0}]', needs.plan.outputs.primary)) }}
     defaults:
       run:
         shell: bash
@@ -901,9 +908,11 @@ jobs:
 
           # One line of package-layout: "DESTINATION SOURCE...". A destination
           # ending in / is a directory that receives every match; any other
-          # is a file name, and its sources must match exactly one file.
+          # is a file name, and its sources must match exactly one file. A
+          # source written ?SOURCE may match nothing (not ?(...), which is an
+          # extglob); a line whose sources all did is left out.
           assemble() {
-            local view=$1 root=$2 destination sources source found matches
+            local view=$1 root=$2 destination sources source found matches optional path
             while read -r destination sources; do
               [ -n "$destination" ] || continue
               matches=()
@@ -911,11 +920,21 @@ jobs:
               sources=($sources)
               set +f
               for source in "${sources[@]}"; do
-                found=("$view"/$source)
-                [ ${#found[@]} -gt 0 ] || { echo "::error::$source matches nothing"; exit 1; }
-                matches+=("${found[@]}")
+                optional=false
+                case "$source" in
+                  '?('*) ;;
+                  '?'*) optional=true; source=${source#?} ;;
+                esac
+                found=()
+                # nullglob drops a pattern that matches nothing, but keeps a
+                # path without wildcards whether it exists or not.
+                for path in "$view"/$source; do
+                  [ ! -e "$path" ] || found+=("$path")
+                done
+                [ ${#found[@]} -gt 0 ] || [ "$optional" = true ] || { echo "::error::$source matches nothing"; exit 1; }
+                matches+=(${found[@]+"${found[@]}"})
               done
-              [ ${#matches[@]} -gt 0 ] || { echo "::error::$destination has no source"; exit 1; }
+              [ ${#matches[@]} -gt 0 ] || continue
               if [[ "$destination" == */ ]]; then
                 mkdir -p "$root/$destination"
                 cp -RL "${matches[@]}" "$root/$destination"

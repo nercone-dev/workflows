@@ -25,10 +25,11 @@ An unknown name, a name listed twice (in either form), or an empty `platforms` s
 
 GitHub has no runners for 32-bit or RISC-V machines, so the four names marked cross-built are built on the
 runner of a 64-bit platform of the same OS, with `CARGO_BUILD_TARGET` set to their Rust target by
-`actions/cross` (which also installs the compiler and, for ARM and RISC-V, the QEMU user-mode
+`actions/cross` (which also installs the C and C++ compilers and, for ARM and RISC-V, the QEMU user-mode
 emulator that runs the tests). `cargo build`, `test` and `clippy` need no extra arguments, but
-the output is in `target/TARGET/PROFILE`, so a `rust-artifacts` glob that should match both
-kinds of platform is written `target/?(*/)release/NAME`.
+the output is in `target/TARGET/PROFILE`. In a release's `rust-artifacts`, write
+`target/release/NAME` for every platform: on a cross-built one it is read as
+`target/TARGET/release/NAME`.
 
 A cross-built platform supports the Build, `test-rust` and `build-rust` jobs. It does not
 support Python, the C ABI tests, Docker or benchmarks: their matrices skip it, and naming one

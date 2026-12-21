@@ -173,7 +173,9 @@ The builds are downloaded into a staging directory:
 `package-layout` describes the archives, one entry per line: a destination, then one or
 more sources (bash globs in the staging directory). A destination ending in `/` is a
 directory that receives every match; any other is a file name, and its sources must match
-exactly one file. Every source must match something.
+exactly one file. Every source must match something, unless it is written `?SOURCE`: then it may
+match nothing, and a line that matched nothing at all is left out (for what some platforms do not
+build, such as `wheel/ ?python/*.whl` on a cross-built platform).
 
 ```yaml
 package-layout: |

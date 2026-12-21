@@ -30,17 +30,20 @@ runs:
         packages=""
         linker=""
         runner=""
+        sysroot=""
         case "$TARGET" in
           i686-unknown-linux-gnu)
-            packages="gcc-multilib" ;;
+            packages="gcc-multilib g++-multilib" ;;
           armv7-unknown-linux-gnueabihf)
-            packages="gcc-arm-linux-gnueabihf libc6-dev-armhf-cross qemu-user"
+            packages="gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf libc6-dev-armhf-cross qemu-user qemu-user-binfmt"
             linker="arm-linux-gnueabihf-gcc"
-            runner="qemu-arm -L /usr/arm-linux-gnueabihf" ;;
+            sysroot="/usr/arm-linux-gnueabihf"
+            runner="qemu-arm -L $sysroot" ;;
           riscv64gc-unknown-linux-gnu)
-            packages="gcc-riscv64-linux-gnu libc6-dev-riscv64-cross qemu-user"
+            packages="gcc-riscv64-linux-gnu g++-riscv64-linux-gnu libc6-dev-riscv64-cross qemu-user qemu-user-binfmt"
             linker="riscv64-linux-gnu-gcc"
-            runner="qemu-riscv64 -L /usr/riscv64-linux-gnu" ;;
+            sysroot="/usr/riscv64-linux-gnu"
+            runner="qemu-riscv64 -L $sysroot" ;;
           i686-pc-windows-msvc) ;;
           *) echo "::error::cross does not know the target $TARGET"; exit 1 ;;
         esac
@@ -57,4 +60,7 @@ runs:
           [ -z "$linker" ] || echo "CARGO_TARGET_${variable}_LINKER=$linker"
           [ -z "$linker" ] || echo "CC_$(printf '%s' "$TARGET" | tr '-' '_')=$linker"
           [ -z "$runner" ] || echo "CARGO_TARGET_${variable}_RUNNER=$runner"
+          # A test that runs its own or another built binary starts it through
+          # binfmt_misc, without the runner above and its -L.
+          [ -z "$sysroot" ] || echo "QEMU_LD_PREFIX=$sysroot"
         } >> "$GITHUB_ENV"

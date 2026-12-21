@@ -474,5 +474,15 @@ caller input would need it, and `PROFILE_DIR` paths would still differ). The cos
 output moves to `target/TARGET/PROFILE`, which is why Python, the C ABI tests, Docker and
 benchmarks, which read `target/PROFILE` or need a native interpreter or CPU, skip cross-built
 platforms (the plan's `native` list) instead of running them under emulation. Jobs that run once use
-the first platform that is not cross-built (`primary`). RISC-V 32-bit is not offered: Rust has
+the first platform that is not cross-built (`primary`). `actions/cross` installs g++ beside gcc because
+crates that compile C++ (BoringSSL, through `boring-sys`) fail to build without it. It also registers
+the emulator with binfmt_misc and sets `QEMU_LD_PREFIX`: a test that starts a built binary itself
+bypasses cargo's runner, and failed to find the target's loader without them. A `package-layout`
+source may be marked `?` for what a cross-built platform does not have, such as a wheel; *set aside:*
+skipping every missing source on cross platforms, which would hide a library that was not built.
+`build-rust` reads a `rust-artifacts` path under `target/` as under
+`target/TARGET/` on a cross-built platform, so that one list serves every platform; *set aside:*
+`target/?(*/)release/`, which these docs once advised and which never matched, since a bash
+extglob cannot span a `/`. The release's Python wheels are built for the native platforms only.
+RISC-V 32-bit is not offered: Rust has
 only tier 3 targets for it and no Linux or Windows toolchain exists to link them on a runner.
