@@ -15,7 +15,7 @@ inputs:
     description: Set the paths up for actions/pack (the Build workflow). Implied by artifact.
     default: "false"
   artifact:
-    description: The artifact of the Build workflow to unpack first (it must exist). Empty unpacks none: the Build itself.
+    description: The artifact of the Build workflow to unpack first (it must exist). Empty unpacks none, as in the Build itself.
     default: ""
 
 outputs:
