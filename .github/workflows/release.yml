@@ -380,6 +380,7 @@ jobs:
             exit 1
           }
 
+          cargo_directories=()
           for file in $FILES; do
             [ -f "$file" ] || { echo "::error::$file does not exist"; exit 1; }
             directory=$(dirname "$file")
@@ -398,7 +399,7 @@ jobs:
                   dependencies && /path = / { gsub(/version = "[^"]*"/, "version = \"" version "\"") }
                   { print }
                 ' "$file" > "$file.new" && mv "$file.new" "$file"
-                (cd "$directory" && cargo update --workspace)
+                cargo_directories+=("$directory")
                 ;;
               package.json)
                 (cd "$directory" && npm pkg set version="$VERSION")
@@ -422,6 +423,12 @@ jobs:
                 exit 1
                 ;;
             esac
+          done
+
+          # Only once every file is written: a member that still requires the
+          # old version of another stops cargo at a new major version.
+          for directory in ${cargo_directories[@]+"${cargo_directories[@]}"}; do
+            (cd "$directory" && cargo update --workspace)
           done
           git status --short
       - name: Commit the version and move the tag onto it

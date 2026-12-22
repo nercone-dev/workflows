@@ -93,7 +93,7 @@ moves the tag onto that commit. Everything after it builds that commit.
 | File | What is written |
 |---|---|
 | `pyproject.toml` | `version` of `[project]`; `uv lock` when `uv.lock` is beside it |
-| `Cargo.toml` | `version` of `[workspace.package]`, or else of `[package]`, and the `version` of the path dependencies in `[workspace.dependencies]` and in the dependency tables of the file (name each member's `Cargo.toml` in `version-files` too); `cargo update --workspace` |
+| `Cargo.toml` | `version` of `[workspace.package]`, or else of `[package]`, and the `version` of the path dependencies in `[workspace.dependencies]` and in the dependency tables of the file (name each member's `Cargo.toml` in `version-files` too); `cargo update --workspace`, once every file is written |
 | `package.json` | `npm pkg set version=`; the lock file when there is one |
 | `build.gradle.kts` | `versionName`, and `versionCode` = `MAJOR * 10000 + MINOR * 100 + PATCH` |
 
