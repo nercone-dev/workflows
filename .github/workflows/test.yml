@@ -185,7 +185,7 @@ on:
       python-versions:
         description: Python versions, separated by spaces.
         type: string
-        default: "3.14"
+        default: "3.15"
       python-platforms:
         description: Platforms of test-python, separated by spaces, each one of platforms. Empty means every platform.
         type: string

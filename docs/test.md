@@ -139,7 +139,7 @@ On every platform and Python version (and OpenSSL version, when given), in
 | Input | Default | |
 |---|---|---|
 | `python-directory` | `.` | The directory of `pyproject.toml` |
-| `python-versions` | `3.14` | Separated by spaces |
+| `python-versions` | `3.15` | Separated by spaces |
 | `python-package` | `false` | Put the pure Python package of the Build into `dist/` first, for tests that install the wheel rather than the sources |
 | `python-platforms` | every platform | Platforms the Python tests run on, a subset of `platforms` |
 | `python-native` | `false` | Build the Rust library first, for a package that loads it |

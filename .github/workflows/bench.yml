@@ -68,7 +68,7 @@ on:
       python-versions:
         description: Python versions, separated by spaces.
         type: string
-        default: "3.14"
+        default: "3.15"
       python-bench-command:
         description: The command that runs the Python benchmarks, in python-directory.
         type: string
