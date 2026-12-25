@@ -1,7 +1,6 @@
 # workflows
 
-Shared GitHub Actions workflows of the nercone repositories, whatever their languages. A
-repository keeps only thin callers that say which jobs it needs and where its sources are.
+GitHub Actions shared workflows and actions used in almost all of my repositories
 
 | Workflow | What it does | Jobs |
 |---|---|---|

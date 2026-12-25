@@ -804,6 +804,7 @@ jobs:
 
   test-osv:
     name: OSV-Scanner
+    needs: plan
     if: inputs.test-osv
     runs-on: ubuntu-latest
     steps:
@@ -814,6 +815,7 @@ jobs:
 
   test-codeql:
     name: CodeQL
+    needs: plan
     if: inputs.test-codeql
     runs-on: ubuntu-latest
     # No permissions of its own, on purpose. GitHub checks what a called job asks
