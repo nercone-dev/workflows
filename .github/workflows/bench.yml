@@ -1,19 +1,14 @@
 name: Bench
 
-# Benchmarks, by hand or from release.yml. Each job is off until its input of
-# the same name is true. Shared runners are too noisy for a fixed threshold, so
-# nothing here compares numbers; a benchmark that fails or panics (a
-# regression in what it exercises) fails the job. Results land in artifacts,
-# and in the job summary when bench-script writes one. docs/bench.md lists the
+# Benchmarks of what the Build of the same run (build.yml) made. Each job is off until its
+# input of the same name is true. Shared runners are too noisy for a fixed threshold, so
+# nothing here compares numbers; a benchmark that fails or panics fails its job. Results land
+# in artifacts, and in the job summary when bench-script writes one. docs/bench.md lists the
 # inputs.
 
 on:
   workflow_call:
     inputs:
-      ref:
-        description: The commit to benchmark. Empty is the commit of the run.
-        type: string
-        default: ""
       platforms:
         description: Platforms that must pass, separated by spaces (docs/platforms.md).
         type: string
@@ -100,6 +95,8 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # As in build.yml: cargo's fingerprints include it.
+  CARGO_INCREMENTAL: 0
   RUST_BACKTRACE: 1
 
 jobs:
@@ -107,7 +104,6 @@ jobs:
     name: Plan
     runs-on: ubuntu-latest
     outputs:
-      platforms: ${{ steps.plan.outputs.platforms }}
       native: ${{ steps.plan.outputs.native }}
       python: ${{ steps.plan.outputs.python }}
     steps:
@@ -126,34 +122,36 @@ jobs:
     timeout-minutes: ${{ inputs.bench-timeout }}
     continue-on-error: ${{ matrix.experimental }}
     # See .docs/design.md, "macOS runner queue".
-    concurrency:
+    concurrency: &queue
       group: ${{ matrix.runner == 'macos-latest' && 'runner-macos-latest' || format('{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
       queue: max
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.native) }}
-    defaults:
+    defaults: &bash
       run:
         shell: bash
+    # As in build.yml: cargo's fingerprints do not include it.
+    env:
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment }}
     steps:
-      - uses: actions/checkout@v7
+      - &checkout
+        uses: nercone-dev/workflows/actions/checkout@main
         with:
-          ref: ${{ inputs.ref || (startsWith(github.ref, 'refs/tags/') && github.ref) || '' }}
           lfs: ${{ inputs.lfs }}
           submodules: ${{ inputs.submodules }}
-          persist-credentials: false
-      - uses: nercone-dev/workflows/actions/setup@main
+      - &setup
+        uses: nercone-dev/workflows/actions/setup@main
         with:
           environment-variables: ${{ inputs.environment-variables }}
           apt-packages: ${{ inputs.apt-packages }}
           brew-packages: ${{ inputs.brew-packages }}
           choco-packages: ${{ inputs.choco-packages }}
       - uses: dtolnay/rust-toolchain@stable
-      - uses: nercone-dev/workflows/actions/reuse-rust@main
+      - uses: nercone-dev/workflows/actions/unpack@main
         with:
           name: build-rust-${{ matrix.platform }}
-          deployment: ${{ matrix.deployment }}
       - name: Set the environment
         env:
           BENCH_ENV: ${{ inputs.bench-env }}
@@ -196,35 +194,18 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ inputs.bench-timeout }}
     continue-on-error: ${{ matrix.experimental }}
-    # See .docs/design.md, "macOS runner queue".
-    concurrency:
-      group: ${{ matrix.runner == 'macos-latest' && 'runner-macos-latest' || format('{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
-      queue: max
+    concurrency: *queue
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.python) }}
-    defaults:
-      run:
-        shell: bash
+    defaults: *bash
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref || (startsWith(github.ref, 'refs/tags/') && github.ref) || '' }}
-          lfs: ${{ inputs.lfs }}
-          submodules: ${{ inputs.submodules }}
-          persist-credentials: false
-      - uses: nercone-dev/workflows/actions/setup@main
-        with:
-          environment-variables: ${{ inputs.environment-variables }}
-          apt-packages: ${{ inputs.apt-packages }}
-          brew-packages: ${{ inputs.brew-packages }}
-          choco-packages: ${{ inputs.choco-packages }}
-      - uses: nercone-dev/workflows/actions/uv@main
+      - *checkout
+      - *setup
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: ${{ matrix.python }}
-          directory: ${{ inputs.python-directory }}
-          artifact: ${{ format('build-python-{0}-{1}', matrix.python, matrix.platform) }}
       - name: Set the environment
         env:
           BENCH_ENV: ${{ inputs.bench-env }}

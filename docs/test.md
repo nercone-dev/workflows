@@ -1,9 +1,13 @@
 # test.yml
 
-Every check a repository runs on its pushes and pull requests, and before a release.
-Besides the [common inputs](README.md#common-inputs), each job has its switch and its
-settings. A job skips itself when the run is for a release that another run handles
-([README.md](README.md#release-triggers)).
+Every check a repository runs on its pushes and pull requests, and before a release. It checks
+what the [Build](build.md) of the same run made; [README.md](README.md#testyml) shows a caller.
+Besides the [common inputs](README.md#common-inputs), each job has its switch and its settings.
+
+`test-rust`, `test-rust-features`, `test-ffi` and `test-python` with `python-native` need
+`build-rust` with the same `rust-profile`, on every platform they run on; `test-android` needs
+`build-android`; `test-python` with `python-package` needs `build-python`. That a project builds,
+documents and packages without errors, and that its Docker images build, is checked by the Build.
 
 ## test-rust
 
@@ -15,7 +19,7 @@ On every platform, in `rust-directory`: `cargo fmt --all --check`, then
 | Input | Default | |
 |---|---|---|
 | `rust-directory` | `.` | The Cargo workspace or package |
-| `rust-profile` | `dev` | `release` from a release gate tests what is shipped (the Build prepares it: `rust-profiles` of [build.md](build.md)) |
+| `rust-profile` | `dev` | `release` from a release gate tests with the profile that is shipped |
 | `rust-features` | `--all-features` | Given to every cargo command of every Rust job |
 | `rust-fmt` | `true` | `false` skips `cargo fmt` |
 | `rust-clippy` | `true` | `false` skips `cargo clippy` |
@@ -97,16 +101,10 @@ system do not run under it.
 |---|---|---|
 | `rust-miri-args` | `--workspace --locked --all-features` | Arguments of `cargo miri test` |
 
-## test-rust-docs
-
-`cargo doc --workspace --no-deps --locked` with `RUSTDOCFLAGS=-D warnings`, on the first
-platform: a broken intra-doc link fails.
-
 ## test-ffi
 
 For a library with a C ABI, whatever it is written in. On `ffi-platforms` (Linux and
-macOS; every platform when empty), relative to `ffi-directory` (`rust-directory` when
-empty):
+macOS; every platform when empty), in `rust-directory`:
 
 1. On the first platform: `ffi-header-command`, run with bash, which must fail when the C
    headers differ from the source they are generated from (such as `cbindgen --verify`,
@@ -125,7 +123,6 @@ arguments, if it needs any.
 | Input | Default | |
 |---|---|---|
 | `ffi-platforms` | every platform | A subset of `platforms`; Windows is not supported |
-| `ffi-directory` | `rust-directory` | The directory the paths below are relative to |
 | `ffi-header-command` | | See above |
 | `ffi-library` | | The library name, `soyokaze` for `libsoyokaze` (required with `ffi-sources`) |
 | `ffi-sources` | `tests/ffi.c` | Each source is its own program |
@@ -137,15 +134,13 @@ arguments, if it needs any.
 ## test-python
 
 On every platform and Python version (and OpenSSL version, when given), in
-`python-directory`: `uv lock --check` when `uv.lock` exists, `uv build`, then
-`python-test-command`.
+`python-directory`: `uv lock --check` when `uv.lock` exists, then `python-test-command`.
 
 | Input | Default | |
 |---|---|---|
 | `python-directory` | `.` | The directory of `pyproject.toml` |
 | `python-versions` | `3.14` | Separated by spaces |
-| `python-build` | `true` | `false` for a project that is not a package |
-| `python-build-version` | the version under test | The Python `uv build` runs with, for a pure-Python package whose build backend does not run on every version under test; the tests still run on each version |
+| `python-package` | `false` | Put the pure Python package of the Build into `dist/` first, for tests that install the wheel rather than the sources |
 | `python-platforms` | every platform | Platforms the Python tests run on, a subset of `platforms` |
 | `python-native` | `false` | Build the Rust library first, for a package that loads it |
 | `python-native-command` | | Run in `rust-directory` with bash instead of `cargo build --lib`, for another profile, package or feature set |
@@ -177,12 +172,6 @@ On the first platform: Java (`android-java`, default `21`), the Rust targets of
 `android-test-tasks` (default `:app:testDebugUnitTest :app:assembleRelease --stacktrace`).
 Gradle is run again when it failed only because a dependency repository could not be
 reached (up to three times).
-
-## test-docker
-
-Builds every image of `docker-images` for every Linux platform, without pushing it.
-`docker-images` has one image per line, `TARGET IMAGE`: the Dockerfile stage, then the
-image name. `docker-build-args` has one `KEY=VALUE` per line.
 
 ## test-osv
 

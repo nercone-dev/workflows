@@ -1,8 +1,9 @@
 name: Test
 
-# Every check a repository runs on its pushes and pull requests, and before a
-# release. Each job is off until its input of the same name is true, and the
-# inputs after it say what it runs on. docs/test.md lists them all.
+# Every check a repository runs on its pushes and pull requests, and before a release. It
+# checks what the Build of the same run (build.yml) made: the jobs that need compiled code
+# unpack it, and fail without it. Each job is off until its input of the same name is true.
+# docs/test.md lists the inputs.
 
 on:
   workflow_call:
@@ -43,13 +44,9 @@ on:
         type: string
         default: ""
 
-      # Rust (test-rust, test-rust-docs, test-ffi, and test-python with python-native).
+      # Rust.
       test-rust:
         description: cargo fmt, cargo clippy and cargo test on every platform.
-        type: boolean
-        default: false
-      test-rust-docs:
-        description: cargo doc with warnings denied, on the first platform.
         type: boolean
         default: false
       test-ffi:
@@ -63,7 +60,7 @@ on:
         type: string
         default: "."
       rust-profile:
-        description: The Cargo profile to build and test with.
+        description: The Cargo profile of the tests, as rust-profile of build.yml.
         type: string
         default: dev
       rust-features:
@@ -143,10 +140,6 @@ on:
         description: Platforms of test-ffi (Linux and macOS only), separated by spaces, each one of platforms. Empty means every platform.
         type: string
         default: ""
-      ffi-directory:
-        description: The directory the other ffi inputs are relative to. Empty means rust-directory.
-        type: string
-        default: ""
       ffi-header-command:
         description: A command that fails when the C headers differ from their source (such as cbindgen --verify). Empty skips the check.
         type: string
@@ -178,25 +171,21 @@ on:
 
       # Python.
       test-python:
-        description: Check the lock file, build the package and run the tests, on every platform and Python version.
+        description: Check the lock file and run python-test-command, on every platform and Python version.
         type: boolean
         default: false
       python-directory:
         description: The directory of pyproject.toml.
         type: string
         default: "."
+      python-package:
+        description: Put the pure Python package of the Build (build-python) into dist/ before the tests.
+        type: boolean
+        default: false
       python-versions:
         description: Python versions, separated by spaces.
         type: string
         default: "3.14"
-      python-build:
-        description: Check that the package builds (uv build). Off for a project that is not packaged.
-        type: boolean
-        default: true
-      python-build-version:
-        description: The Python version uv build runs with. Empty means the version under test.
-        type: string
-        default: ""
       python-platforms:
         description: Platforms of test-python, separated by spaces, each one of platforms. Empty means every platform.
         type: string
@@ -280,20 +269,6 @@ on:
         type: string
         default: :app:testDebugUnitTest :app:assembleRelease --stacktrace
 
-      # Docker.
-      test-docker:
-        description: Build every image on every Linux platform, without pushing it.
-        type: boolean
-        default: false
-      docker-images:
-        description: Images, one per line, "TARGET IMAGE" (the Dockerfile stage, then the image name).
-        type: string
-        default: ""
-      docker-build-args:
-        description: Build arguments, one per line, KEY=VALUE.
-        type: string
-        default: ""
-
       # Dependencies.
       test-osv:
         description: Scan the dependencies with OSV-Scanner.
@@ -336,10 +311,10 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # As in build.yml: cargo's fingerprints include it.
+  CARGO_INCREMENTAL: 0
   RUST_BACKTRACE: 1
   PROFILE: ${{ inputs.rust-profile }}
-  # Cargo writes the dev profile to target/debug and any other to its name.
-  PROFILE_DIR: ${{ inputs.rust-profile == 'dev' && 'debug' || inputs.rust-profile }}
   RUST_FEATURES: ${{ inputs.rust-features }}
 
 jobs:
@@ -351,10 +326,8 @@ jobs:
       primary: ${{ steps.plan.outputs.primary }}
       python: ${{ steps.plan.outputs.python }}
       ffi: ${{ steps.plan.outputs.ffi }}
-      partitions: ${{ steps.plan.outputs.partitions }}
       node: ${{ steps.plan.outputs.node }}
-      docker: ${{ steps.plan.outputs.docker }}
-      skip: ${{ steps.plan.outputs.skip }}
+      partitions: ${{ steps.plan.outputs.partitions }}
     steps:
       - id: plan
         uses: nercone-dev/workflows/actions/plan@main
@@ -363,57 +336,56 @@ jobs:
           experimental-platforms: ${{ inputs.experimental-platforms }}
           python-versions: ${{ inputs.python-versions }}
           python-platforms: ${{ inputs.python-platforms }}
-          ffi-platforms: ${{ inputs.ffi-platforms }}
-          partitions: ${{ inputs.rust-feature-partitions }}
-          node-versions: ${{ inputs.node-versions }}
           openssl-versions: ${{ inputs.openssl-versions }}
-          docker-images: ${{ inputs.docker-images }}
+          ffi-platforms: ${{ inputs.ffi-platforms }}
+          node-versions: ${{ inputs.node-versions }}
+          partitions: ${{ inputs.rust-feature-partitions }}
 
   test-rust:
     name: Test Rust (${{ matrix.platform }})${{ matrix.experimental && ' [experimental]' || '' }}
     needs: plan
-    if: inputs.test-rust && needs.plan.outputs.skip != 'true'
+    if: inputs.test-rust
     runs-on: ${{ matrix.runner }}
     continue-on-error: ${{ matrix.experimental }}
     # See .docs/design.md, "macOS runner queue".
-    concurrency:
-      group: ${{ matrix.runner == 'macos-latest' && 'runner-macos-latest' || format('{0}-{1}-{2}-{3}', github.run_id, github.job, strategy.job-index, inputs.rust-directory) }}
+    concurrency: &queue
+      group: ${{ matrix.runner == 'macos-latest' && 'runner-macos-latest' || format('{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
       queue: max
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.platforms) }}
-    defaults:
+    defaults: &rust-directory
       run:
         shell: bash
         working-directory: ${{ inputs.rust-directory }}
+    # As in build.yml: cargo's fingerprints do not include it.
+    env: &deployment
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment }}
     steps:
-      - uses: actions/checkout@v7
+      - &checkout
+        uses: nercone-dev/workflows/actions/checkout@main
         with:
-          # A tag by name: release.yml moves a release tag onto its version
-          # commit, and checkout fails on a tag that has moved since the run
-          # started (a second trigger of the same release, or a re-run).
-          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
           lfs: ${{ inputs.lfs }}
           submodules: ${{ inputs.submodules }}
-          persist-credentials: false
-      - uses: nercone-dev/workflows/actions/setup@main
+      - &setup
+        uses: nercone-dev/workflows/actions/setup@main
         with:
           environment-variables: ${{ inputs.environment-variables }}
           apt-packages: ${{ inputs.apt-packages }}
           brew-packages: ${{ inputs.brew-packages }}
           choco-packages: ${{ inputs.choco-packages }}
-      - uses: dtolnay/rust-toolchain@stable
+      - &toolchain
+        uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: nercone-dev/workflows/actions/cross@main
         with:
           cross: ${{ matrix.cross }}
           target: ${{ matrix.target }}
-      - uses: nercone-dev/workflows/actions/reuse-rust@main
+      - uses: nercone-dev/workflows/actions/unpack@main
         with:
           name: build-rust-${{ matrix.platform }}
-          deployment: ${{ matrix.deployment }}
       - name: cargo fmt
         if: inputs.rust-fmt
         run: cargo fmt --all --check
@@ -459,7 +431,6 @@ jobs:
               echo "::endgroup::"
             done <<< "$BUILDS"
           done
-
       - name: Cross-target checks
         if: inputs.rust-target-checks != ''
         env:
@@ -471,10 +442,6 @@ jobs:
           set -euo pipefail
           while read -r platform target args; do
             [ -n "$platform" ] || continue
-            # ARCH-PLATFORM is canonical; PLATFORM-ARCH is accepted too.
-            case "$platform" in
-              linux-*|macos-*|windows-*) platform="${platform#*-}-${platform%%-*}" ;;
-            esac
             # A line naming a platform that is not tested would never run.
             printf '%s' "$PLATFORMS" | jq -e --arg p "$platform" 'any(.[]; .platform == $p)' > /dev/null \
               || { echo "::error::rust-target-checks names $platform, which is not in platforms"; exit 1; }
@@ -490,39 +457,22 @@ jobs:
   test-rust-features:
     name: Test Rust Features ${{ matrix.partition }}
     needs: plan
-    if: inputs.test-rust-features && needs.plan.outputs.skip != 'true'
+    if: inputs.test-rust-features
     runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
     strategy:
       fail-fast: false
       matrix:
         partition: ${{ fromJSON(needs.plan.outputs.partitions) }}
-    defaults:
-      run:
-        shell: bash
-        working-directory: ${{ inputs.rust-directory }}
+    defaults: *rust-directory
+    env:
+      MACOSX_DEPLOYMENT_TARGET: ${{ fromJSON(needs.plan.outputs.primary).deployment }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          # A tag by name: release.yml moves a release tag onto its version
-          # commit, and checkout fails on a tag that has moved since the run
-          # started (a second trigger of the same release, or a re-run).
-          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
-          lfs: ${{ inputs.lfs }}
-          submodules: ${{ inputs.submodules }}
-          persist-credentials: false
-      - uses: nercone-dev/workflows/actions/setup@main
-        with:
-          environment-variables: ${{ inputs.environment-variables }}
-          apt-packages: ${{ inputs.apt-packages }}
-          brew-packages: ${{ inputs.brew-packages }}
-          choco-packages: ${{ inputs.choco-packages }}
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - uses: nercone-dev/workflows/actions/reuse-rust@main
+      - *checkout
+      - *setup
+      - *toolchain
+      - uses: nercone-dev/workflows/actions/unpack@main
         with:
           name: build-rust-${{ fromJSON(needs.plan.outputs.primary).platform }}
-          deployment: ${{ fromJSON(needs.plan.outputs.primary).deployment }}
       - if: inputs.rust-each-feature
         uses: taiki-e/install-action@cargo-hack
       # Warnings are denied: an import used only under another feature is a
@@ -562,28 +512,13 @@ jobs:
   test-rust-miri:
     name: Test Rust Miri
     needs: plan
-    if: inputs.test-rust-miri && needs.plan.outputs.skip != 'true'
+    if: inputs.test-rust-miri
     runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
-    defaults:
-      run:
-        shell: bash
-        working-directory: ${{ inputs.rust-directory }}
+    defaults: *rust-directory
     steps:
-      - uses: actions/checkout@v7
-        with:
-          # A tag by name: release.yml moves a release tag onto its version
-          # commit, and checkout fails on a tag that has moved since the run
-          # started (a second trigger of the same release, or a re-run).
-          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
-          lfs: ${{ inputs.lfs }}
-          submodules: ${{ inputs.submodules }}
-          persist-credentials: false
-      - uses: nercone-dev/workflows/actions/setup@main
-        with:
-          environment-variables: ${{ inputs.environment-variables }}
-          apt-packages: ${{ inputs.apt-packages }}
-          brew-packages: ${{ inputs.brew-packages }}
-          choco-packages: ${{ inputs.choco-packages }}
+      - *checkout
+      - *setup
+      # The nightly toolchain builds everything again, so there is nothing to unpack.
       - uses: dtolnay/rust-toolchain@nightly
         with:
           components: miri
@@ -596,56 +531,12 @@ jobs:
           MIRI_ARGS: ${{ inputs.rust-miri-args }}
         run: cargo miri test $MIRI_ARGS
 
-  test-rust-docs:
-    name: Test Rust Docs
-    needs: plan
-    if: inputs.test-rust-docs && needs.plan.outputs.skip != 'true'
-    runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
-    defaults:
-      run:
-        shell: bash
-        working-directory: ${{ inputs.rust-directory }}
-    env:
-      RUSTDOCFLAGS: -D warnings
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # A tag by name: release.yml moves a release tag onto its version
-          # commit, and checkout fails on a tag that has moved since the run
-          # started (a second trigger of the same release, or a re-run).
-          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
-          lfs: ${{ inputs.lfs }}
-          submodules: ${{ inputs.submodules }}
-          persist-credentials: false
-      - uses: nercone-dev/workflows/actions/setup@main
-        with:
-          environment-variables: ${{ inputs.environment-variables }}
-          apt-packages: ${{ inputs.apt-packages }}
-          brew-packages: ${{ inputs.brew-packages }}
-          choco-packages: ${{ inputs.choco-packages }}
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: nercone-dev/workflows/actions/reuse-rust@main
-        with:
-          name: build-rust-${{ fromJSON(needs.plan.outputs.primary).platform }}
-          deployment: ${{ fromJSON(needs.plan.outputs.primary).deployment }}
-      - name: cargo doc
-        run: cargo doc --workspace --no-deps --locked --profile "$PROFILE" $RUST_FEATURES
-
   test-rust-deny:
     name: Test Rust Deny
-    needs: plan
-    if: inputs.test-rust-deny && needs.plan.outputs.skip != 'true'
+    if: inputs.test-rust-deny
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-        with:
-          # A tag by name: release.yml moves a release tag onto its version
-          # commit, and checkout fails on a tag that has moved since the run
-          # started (a second trigger of the same release, or a re-run).
-          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
-          lfs: ${{ inputs.lfs }}
-          submodules: ${{ inputs.submodules }}
-          persist-credentials: false
+      - *checkout
       - name: Check for deny.toml
         env:
           DIRECTORY: ${{ inputs.rust-directory }}
@@ -664,50 +555,23 @@ jobs:
   test-ffi:
     name: Test FFI (${{ matrix.platform }})${{ matrix.experimental && ' [experimental]' || '' }}
     needs: plan
-    if: inputs.test-ffi && needs.plan.outputs.skip != 'true'
+    if: inputs.test-ffi
     runs-on: ${{ matrix.runner }}
     continue-on-error: ${{ matrix.experimental }}
-    # See .docs/design.md, "macOS runner queue".
-    concurrency:
-      group: ${{ matrix.runner == 'macos-latest' && 'runner-macos-latest' || format('{0}-{1}-{2}-{3}', github.run_id, github.job, strategy.job-index, inputs.ffi-directory || inputs.rust-directory) }}
-      queue: max
+    concurrency: *queue
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.ffi) }}
-    defaults:
-      run:
-        shell: bash
-        working-directory: ${{ inputs.ffi-directory || inputs.rust-directory }}
+    defaults: *rust-directory
+    env: *deployment
     steps:
-      - uses: actions/checkout@v7
-        with:
-          # A tag by name: release.yml moves a release tag onto its version
-          # commit, and checkout fails on a tag that has moved since the run
-          # started (a second trigger of the same release, or a re-run).
-          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
-          lfs: ${{ inputs.lfs }}
-          submodules: ${{ inputs.submodules }}
-          persist-credentials: false
-      - uses: nercone-dev/workflows/actions/setup@main
-        with:
-          environment-variables: ${{ inputs.environment-variables }}
-          apt-packages: ${{ inputs.apt-packages }}
-          brew-packages: ${{ inputs.brew-packages }}
-          choco-packages: ${{ inputs.choco-packages }}
-      - if: inputs.ffi-build-command == ''
-        uses: dtolnay/rust-toolchain@stable
-      - if: inputs.ffi-build-command == '' && inputs.ffi-directory == ''
-        uses: nercone-dev/workflows/actions/reuse-rust@main
+      - *checkout
+      - *setup
+      - *toolchain
+      - uses: nercone-dev/workflows/actions/unpack@main
         with:
           name: build-rust-${{ matrix.platform }}
-          deployment: ${{ matrix.deployment }}
-      # The Build builds rust-directory only; a Cargo workspace of its own has nothing to unpack.
-      - if: inputs.ffi-build-command == '' && inputs.ffi-directory != ''
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: ${{ inputs.ffi-directory }}
-          key: test-ffi-${{ matrix.platform }}
       # The headers do not depend on the platform, so they are checked on the first.
       - name: Check the headers
         if: inputs.ffi-header-command != '' && matrix.platform == fromJSON(needs.plan.outputs.ffi)[0].platform
@@ -747,7 +611,8 @@ jobs:
           if [ -n "$LIBRARY_DIRECTORY" ]; then
             target="$(cd "$LIBRARY_DIRECTORY" && pwd)"
           elif [ -z "$BUILD_COMMAND" ]; then
-            target="$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory)/$PROFILE_DIR"
+            # Cargo writes the dev profile to target/debug and any other to its name.
+            target="$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory)/$([ "$PROFILE" = dev ] && echo debug || echo "$PROFILE")"
           else
             echo "::error::ffi-build-command needs ffi-library-directory"; exit 1
           fi
@@ -779,13 +644,10 @@ jobs:
   test-python:
     name: Test Python ${{ matrix.python }}${{ matrix.openssl != '' && format(', OpenSSL {0}', matrix.openssl) || '' }} (${{ matrix.platform }})${{ matrix.experimental && ' [experimental]' || '' }}
     needs: plan
-    if: inputs.test-python && needs.plan.outputs.skip != 'true'
+    if: inputs.test-python
     runs-on: ${{ matrix.runner }}
     continue-on-error: ${{ matrix.experimental }}
-    # See .docs/design.md, "macOS runner queue".
-    concurrency:
-      group: ${{ matrix.runner == 'macos-latest' && 'runner-macos-latest' || format('{0}-{1}-{2}-{3}', github.run_id, github.job, strategy.job-index, inputs.python-directory) }}
-      queue: max
+    concurrency: *queue
     strategy:
       fail-fast: false
       matrix:
@@ -794,29 +656,16 @@ jobs:
       run:
         shell: bash
         working-directory: ${{ inputs.python-directory }}
+    env: *deployment
     steps:
-      - uses: actions/checkout@v7
-        with:
-          # A tag by name: release.yml moves a release tag onto its version
-          # commit, and checkout fails on a tag that has moved since the run
-          # started (a second trigger of the same release, or a re-run).
-          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
-          lfs: ${{ inputs.lfs }}
-          submodules: ${{ inputs.submodules }}
-          persist-credentials: false
-      - uses: nercone-dev/workflows/actions/setup@main
-        with:
-          environment-variables: ${{ inputs.environment-variables }}
-          apt-packages: ${{ inputs.apt-packages }}
-          brew-packages: ${{ inputs.brew-packages }}
-          choco-packages: ${{ inputs.choco-packages }}
+      - *checkout
+      - *setup
       - if: inputs.python-native
         uses: dtolnay/rust-toolchain@stable
       - if: inputs.python-native
-        uses: nercone-dev/workflows/actions/reuse-rust@main
+        uses: nercone-dev/workflows/actions/unpack@main
         with:
           name: build-rust-${{ matrix.platform }}
-          deployment: ${{ matrix.deployment }}
       - name: Build the Rust library
         if: inputs.python-native
         working-directory: ${{ inputs.rust-directory }}
@@ -828,24 +677,25 @@ jobs:
           else
             cargo build --lib --locked --profile "$PROFILE" $RUST_FEATURES
           fi
+      - if: inputs.python-package
+        uses: actions/download-artifact@v8
+        with:
+          name: python-any
+          path: ${{ runner.temp }}/package
+      - name: Put the package into dist
+        if: inputs.python-package
+        run: rm -rf dist && cp -R "$RUNNER_TEMP/package/python-any" dist
       - if: matrix.openssl != ''
         uses: nercone-dev/workflows/actions/openssl@main
         with:
           version: ${{ matrix.openssl }}
           repository: ${{ inputs.openssl-repository }}
           variable: ${{ inputs.openssl-variable }}
-      - uses: nercone-dev/workflows/actions/uv@main
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: ${{ matrix.python }}
-          directory: ${{ inputs.python-directory }}
-          artifact: ${{ format('build-python-{0}{1}-{2}', matrix.python, matrix.openssl != '' && format('-openssl{0}', matrix.openssl) || '', matrix.platform) }}
       - name: Check the lock file
         run: if [ -f uv.lock ]; then uv lock --check; else echo "no uv.lock"; fi
-      - name: Build the package
-        if: inputs.python-build
-        env:
-          BUILD_PYTHON: ${{ inputs.python-build-version }}
-        run: uv build ${BUILD_PYTHON:+--python "$BUILD_PYTHON"}
       - name: Run the tests
         if: inputs.python-test-command != ''
         env:
@@ -855,22 +705,14 @@ jobs:
   test-go:
     name: Test Go
     needs: plan
-    if: inputs.test-go && needs.plan.outputs.skip != 'true'
+    if: inputs.test-go
     runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
     defaults:
       run:
         shell: bash
         working-directory: ${{ inputs.go-directory }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          # A tag by name: release.yml moves a release tag onto its version
-          # commit, and checkout fails on a tag that has moved since the run
-          # started (a second trigger of the same release, or a re-run).
-          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
-          lfs: ${{ inputs.lfs }}
-          submodules: ${{ inputs.submodules }}
-          persist-credentials: false
+      - *checkout
       - uses: actions/setup-go@v7
         with:
           go-version-file: ${{ inputs.go-directory }}/go.mod
@@ -887,48 +729,32 @@ jobs:
   test-swift:
     name: Test Swift
     needs: plan
-    if: inputs.test-swift && needs.plan.outputs.skip != 'true'
+    if: inputs.test-swift
     runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
     defaults:
       run:
         shell: bash
         working-directory: ${{ inputs.swift-directory }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          # A tag by name: release.yml moves a release tag onto its version
-          # commit, and checkout fails on a tag that has moved since the run
-          # started (a second trigger of the same release, or a re-run).
-          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
-          lfs: ${{ inputs.lfs }}
-          submodules: ${{ inputs.submodules }}
-          persist-credentials: false
+      - *checkout
       - name: swift test
         run: swift test
 
   test-js:
     name: Test JavaScript (Node.js ${{ matrix.node }})
     needs: plan
-    if: inputs.test-js && needs.plan.outputs.skip != 'true'
-    runs-on: ${{ matrix.runner }}
+    if: inputs.test-js
+    runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.node) }}
+        node: ${{ fromJSON(needs.plan.outputs.node) }}
     defaults:
       run:
         shell: bash
         working-directory: ${{ inputs.js-directory }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          # A tag by name: release.yml moves a release tag onto its version
-          # commit, and checkout fails on a tag that has moved since the run
-          # started (a second trigger of the same release, or a re-run).
-          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
-          lfs: ${{ inputs.lfs }}
-          submodules: ${{ inputs.submodules }}
-          persist-credentials: false
+      - *checkout
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
@@ -941,7 +767,7 @@ jobs:
   test-android:
     name: Test Android
     needs: plan
-    if: inputs.test-android && needs.plan.outputs.skip != 'true'
+    if: inputs.test-android
     runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
     defaults:
       run:
@@ -951,15 +777,8 @@ jobs:
         env:
           NDK: ${{ inputs.android-ndk }}
         run: '[ -n "$NDK" ] || { echo "::error::test-android needs android-ndk"; exit 1; }'
-      - uses: actions/checkout@v7
-        with:
-          # A tag by name: release.yml moves a release tag onto its version
-          # commit, and checkout fails on a tag that has moved since the run
-          # started (a second trigger of the same release, or a re-run).
-          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
-          lfs: ${{ inputs.lfs }}
-          submodules: ${{ inputs.submodules }}
-          persist-credentials: false
+      - *checkout
+      - *setup
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -969,75 +788,33 @@ jobs:
         env:
           TARGETS: ${{ inputs.android-rust-targets }}
         run: rustup target add $TARGETS
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: test-android
       - uses: android-actions/setup-android@v4
         with:
           packages: platform-tools ndk;${{ inputs.android-ndk }}
+      # Its cache is left alone: the Build's Gradle state is unpacked over it.
       - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-disabled: true
       - uses: nercone-dev/workflows/actions/unpack@main
         with:
           name: build-android
-      - uses: nercone-dev/workflows/actions/stamp@main
       - uses: nercone-dev/workflows/actions/gradle@main
         with:
           tasks: ${{ inputs.android-test-tasks }}
 
-  test-docker:
-    name: Test Docker ${{ matrix.image }} (${{ matrix.platform }})${{ matrix.experimental && ' [experimental]' || '' }}
-    needs: plan
-    if: inputs.test-docker && needs.plan.outputs.skip != 'true'
-    runs-on: ${{ matrix.runner }}
-    continue-on-error: ${{ matrix.experimental }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.docker) }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # A tag by name: release.yml moves a release tag onto its version
-          # commit, and checkout fails on a tag that has moved since the run
-          # started (a second trigger of the same release, or a re-run).
-          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
-          lfs: ${{ inputs.lfs }}
-          submodules: ${{ inputs.submodules }}
-          persist-credentials: false
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/build-push-action@v7
-        with:
-          context: .
-          target: ${{ matrix.target }}
-          platforms: linux/${{ matrix.docker }}
-          pull: true
-          push: false
-          build-args: ${{ inputs.docker-build-args }}
-          cache-from: type=gha,scope=${{ matrix.target }}-${{ matrix.docker }}
-
   test-osv:
     name: OSV-Scanner
-    needs: plan
-    if: inputs.test-osv && needs.plan.outputs.skip != 'true'
+    if: inputs.test-osv
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-        with:
-          # A tag by name: release.yml moves a release tag onto its version
-          # commit, and checkout fails on a tag that has moved since the run
-          # started (a second trigger of the same release, or a re-run).
-          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
-          lfs: ${{ inputs.lfs }}
-          submodules: ${{ inputs.submodules }}
-          persist-credentials: false
+      - *checkout
       - uses: google/osv-scanner-action/osv-scanner-action@v2.8.0
         with:
           scan-args: ${{ inputs.osv-args }}
 
   test-codeql:
     name: CodeQL
-    needs: plan
-    if: inputs.test-codeql && needs.plan.outputs.skip != 'true'
+    if: inputs.test-codeql
     runs-on: ubuntu-latest
     # No permissions of its own, on purpose. GitHub checks what a called job asks
     # for even when the job is off, so a request here would fail every caller that
@@ -1047,15 +824,7 @@ jobs:
         env:
           LANGUAGES: ${{ inputs.codeql-languages }}
         run: '[ -n "$LANGUAGES" ] || { echo "::error::test-codeql needs codeql-languages"; exit 1; }'
-      - uses: actions/checkout@v7
-        with:
-          # A tag by name: release.yml moves a release tag onto its version
-          # commit, and checkout fails on a tag that has moved since the run
-          # started (a second trigger of the same release, or a re-run).
-          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
-          lfs: ${{ inputs.lfs }}
-          submodules: ${{ inputs.submodules }}
-          persist-credentials: false
+      - *checkout
       # In the workspace: init refuses a configuration file outside of it. The
       # file lives only as long as this job's checkout.
       - name: Write the CodeQL configuration

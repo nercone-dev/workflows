@@ -1,0 +1,75 @@
+name: Checkout
+description: >-
+  Checks out the caller's repository for a job of the shared workflows. In a run for a release
+  the sources get the version the Build wrote (its artifact release-version), so that every
+  job builds, tests and publishes the same sources.
+
+inputs:
+  lfs:
+    description: Check out Git LFS files.
+    default: "false"
+  submodules:
+    description: Check out submodules ("true", or "recursive" for nested ones).
+    default: "false"
+  persist-credentials:
+    description: Keep the run's token in the checkout, for a job that pushes.
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v7
+      with:
+        # A tag by name: release.yml moves a release tag onto its version commit, and
+        # checkout fails on a tag that has moved since the run started.
+        ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
+        lfs: ${{ inputs.lfs }}
+        submodules: ${{ inputs.submodules }}
+        persist-credentials: ${{ inputs.persist-credentials }}
+    # A pattern that matches nothing downloads nothing: only a run for a release has it.
+    - uses: actions/download-artifact@v8
+      with:
+        pattern: release-version
+        merge-multiple: true
+        path: ${{ runner.temp }}/release-version
+    - name: Prepare the sources
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      run: |
+        set -euo pipefail
+        # In a container the workspace belongs to another user, which git refuses.
+        git config --global --add safe.directory "$GITHUB_WORKSPACE"
+        written="$RUNNER_TEMP/release-version"
+        if [ -f "$written/commit" ]; then
+          [ ! -d "$written/files" ] || cp -R "$written/files/." .
+          git status --short
+          # The tag is on the commit the Build started from, or on the version commit
+          # release.yml made of it. A tag that was moved elsewhere since then would mix the
+          # sources of two commits. (A shallow clone hides the parent from git log.)
+          head="$(git rev-parse HEAD)"
+          built="$(cat "$written/commit")"
+          if [ "$head" != "$built" ]; then
+            parent="$(git cat-file commit HEAD | sed -n 's/^parent //p')"
+            if [ "$parent" != "$built" ] || ! git diff --quiet; then
+              echo "::error::the tag has moved to $head since this run built $built; push the tag again, or publish its release again, for a run of its own"
+              exit 1
+            fi
+          fi
+        fi
+        # Cargo compares the time of the sources with the time of what was built from them.
+        # A checkout has the time it was made, which is later than a build unpacked from
+        # another job; the time of the commit is earlier than every build of it. The version
+        # commit of a release is made after the build of the same sources, so there it is the
+        # time of the commit the Build started from.
+        stamp() {
+          local seconds=${1:-} time
+          [ -n "$seconds" ] || seconds="$(git log -1 --format=%ct)"
+          # GNU date reads @SECONDS, BSD date (macOS) reads -r SECONDS.
+          time="$(TZ=UTC date -d "@$seconds" +%Y%m%d%H%M.%S 2> /dev/null || TZ=UTC date -r "$seconds" +%Y%m%d%H%M.%S)"
+          git ls-files -z | TZ=UTC xargs -0 touch -c -h -t "$time"
+        }
+        stamp "$(cat "$written/time" 2> /dev/null || true)"
+        # Submodules are repositories of their own, each with its own commit.
+        export -f stamp
+        git submodule foreach --quiet --recursive 'bash -c stamp' \
+          || echo "::notice::the submodules keep the time of the checkout; what is built from them is built again"

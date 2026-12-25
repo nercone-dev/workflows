@@ -1,13 +1,15 @@
 # bench.yml
 
-Benchmarks, by hand or from `release.yml`. Shared runners are too noisy for a fixed
-threshold, so nothing compares numbers; a benchmark that fails or panics fails its job.
-Results are uploaded as artifacts (`bench-rust-PLATFORM`,
-`bench-python-VERSION-PLATFORM`).
+Benchmarks what the [Build](build.md) of the same run made (`build-rust: true` with
+`rust-profile: release`). The caller's own `bench.yml` calls it, by hand and, where a release runs the
+benchmarks, from its `release.yml` ([README.md](README.md)). Shared runners are too noisy for a fixed
+threshold, so nothing compares numbers; a benchmark that fails or panics fails its job. Results are
+uploaded as artifacts (`bench-rust-PLATFORM`, `bench-python-VERSION-PLATFORM`).
+
+Cross-built platforms are left out. Besides the [common inputs](README.md#common-inputs):
 
 | Input | Default | |
 |---|---|---|
-| `ref` | the commit of the run | The commit to benchmark |
 | `bench-rust` | `false` | `cargo bench --locked <rust-features> <bench-args>` in `rust-directory`, its output written to `$BENCH_RESULTS` |
 | `bench-python` | `false` | `python-bench-command` (default `uv run pytest --benchmark-only`) in `python-directory`, with every version of `python-versions` |
 | `bench-env` | | Environment variables of the benchmarks, one `KEY=VALUE` per line |

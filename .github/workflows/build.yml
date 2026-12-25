@@ -1,18 +1,14 @@
 name: Build
 
-# The Build of a run: what the jobs of test.yml, release.yml and bench.yml of the same
-# run need, built once for every platform and combination they use: the compiled
-# dependencies and workspace of a Rust project, the Python environment, the Gradle and
-# Rust build of an Android application. Each is uploaded as an artifact, and those jobs
-# unpack it instead of building; they presuppose it. A caller has a `build` job that
-# calls this workflow, directly in its own workflow, and its other jobs need it. Each job
-# here is off until its input of the same name is true. docs/build.md lists the inputs and the artifacts,
-# and .docs/design.md says why the workflows are split this way.
+# Everything a run builds, once: what the tests and benchmarks work on (test.yml, bench.yml),
+# and what a release publishes (release.yml), which build nothing of it again. The caller calls
+# it directly, as the first job of its own workflow. In a run for a release the version of the
+# tag is written into the sources first. Each job is off until its input of the same name is
+# true. docs/build.md lists the inputs and the artifacts.
 
 on:
   workflow_call:
     inputs:
-      # Where the jobs run.
       platforms:
         description: Platforms that must pass, separated by spaces (docs/platforms.md).
         type: string
@@ -21,26 +17,28 @@ on:
         description: Platforms that run but may fail without failing the workflow.
         type: string
         default: ""
+      release-platforms:
+        description: The platforms rust-artifacts and native wheels are made for, each one of platforms. Empty means all of them.
+        type: string
+        default: ""
       lfs:
         description: Check out Git LFS files.
         type: boolean
         default: false
       submodules:
-        description: Check out submodules ("true", or "recursive" for nested ones); actions/checkout's input.
+        description: Check out submodules ("true", or "recursive" for nested ones).
         type: string
         default: "false"
+      environment-variables:
+        description: Environment variables for every job, one NAME=value per line.
+        type: string
+        default: ""
       apt-packages:
         description: System packages for Ubuntu runners, separated by spaces.
         type: string
         default: ""
-      environment-variables:
-        description: >-
-          Environment variables for every job, one NAME=value per line, set after the system
-          packages are installed (for build settings such as a compiler's target list).
-        type: string
-        default: ""
       dnf-packages:
-        description: System packages for the manylinux containers (rust-wheels), separated by spaces.
+        description: System packages for the manylinux containers native Linux wheels are built in, separated by spaces.
         type: string
         default: ""
       brew-packages:
@@ -51,91 +49,88 @@ on:
         description: System packages for Windows runners, separated by spaces.
         type: string
         default: ""
+      version-files:
+        description: >-
+          Files that carry the version of the project, separated by spaces: pyproject.toml,
+          Cargo.toml, package.json or build.gradle.kts, each in any directory. A run for a
+          release writes the version of its tag into them.
+        type: string
+        default: ""
 
       # Rust.
       build-rust:
-        description: >-
-          Build the dependencies and the workspace for every platform and profile, and upload
-          them as build-rust-PLATFORM.
+        description: Build the workspace and its tests on every platform for the later jobs, and rust-artifacts.
         type: boolean
         default: false
       rust-directory:
         description: The directory of the Cargo workspace or package.
         type: string
         default: "."
-      rust-profiles:
-        description: >-
-          Cargo profiles to build, separated by spaces. The first is the profile of the tests
-          (rust-profile of test.yml), the others those of the release (rust-profile of release.yml).
+      rust-profile:
+        description: The Cargo profile of the tests, as rust-profile of test.yml.
         type: string
         default: dev
       rust-features:
-        description: Feature arguments given to every cargo command.
+        description: Feature arguments of the tests and the documentation.
         type: string
         default: --all-features
-      rust-feature-sets:
+      rust-build-args:
+        description: Arguments of the cargo build that makes what is released (rust-artifacts, python-native-library).
+        type: string
+        default: --release --all-features
+      rust-artifacts:
         description: >-
-          Feature arguments, one set per line, as rust-feature-sets of test.yml. They are built
-          on the first platform with the first profile.
+          The files of that build to release, as bash globs (extglob) relative to
+          rust-directory, separated by spaces or lines. Each must match. Empty releases none.
         type: string
         default: ""
-      rust-clippy:
-        description: Also check with cargo clippy, which makes artifacts of its own.
-        type: boolean
-        default: true
-      rust-clippy-args:
-        description: Arguments after "--" of cargo clippy.
-        type: string
-        default: -D warnings
-      rust-docs:
-        description: Also build the documentation (cargo doc) on the first platform, with the first profile.
-        type: boolean
-        default: false
-      rust-wheels:
+      rust-targets:
         description: >-
-          Also build the library (cargo build --lib) in the manylinux container of every Linux
-          platform, with the first profile: where the release builds the wheels that carry it.
-          Needs dnf-packages for what the build needs.
+          Further targets of that build, one "PLATFORM TARGET" per line (such as
+          "x86_64-linux x86_64-unknown-linux-musl"), built on the platform's runner into
+          target/TARGET/PROFILE.
+        type: string
+        default: ""
+      build-rust-docs:
+        description: cargo doc with warnings denied.
         type: boolean
         default: false
+      build-rust-crates:
+        description: Package the crates as cargo publish does, and build them from the packages.
+        type: boolean
+        default: false
+      rust-publish-args:
+        description: Arguments of cargo publish, such as --workspace.
+        type: string
+        default: ""
 
       # Python.
       build-python:
-        description: >-
-          Create the virtual environment of every platform, Python version and OpenSSL version, and
-          upload it as build-python-VERSION[-OPENSSL]-PLATFORM.
+        description: Build the Python package; with python-native-library, one wheel per platform.
         type: boolean
         default: false
       python-directory:
         description: The directory of pyproject.toml.
         type: string
         default: "."
-      python-versions:
-        description: Python versions, separated by spaces.
+      python-version:
+        description: The Python version a pure Python package is built with.
         type: string
         default: "3.14"
-      python-platforms:
-        description: Platforms of build-python, separated by spaces, each one of platforms. Empty means every platform.
-        type: string
-        default: ""
-      openssl-versions:
+      python-native-library:
         description: >-
-          OpenSSL version lines, separated by spaces, as openssl-versions of test.yml. Empty uses
-          the runner's OpenSSL.
+          For a package that loads a library made by rust-build-args: that library, as a bash
+          glob relative to rust-directory. Needs build-rust. Empty builds a pure Python package.
         type: string
         default: ""
-      openssl-repository:
-        description: The repository prebuilt OpenSSL is downloaded from.
-        type: string
-        default: nercone-rear/openssl
-      openssl-variable:
-        description: Extra environment variable that receives the OpenSSL library directory.
+      python-native-destination:
+        description: The directory, relative to python-directory, that the library is copied into.
         type: string
         default: ""
 
       # Android.
       build-android:
-        description: Build the Android application with Gradle on the first platform and upload it as build-android.
+        description: Build the Android application with Gradle.
         type: boolean
         default: false
       android-ndk:
@@ -150,115 +145,178 @@ on:
         description: Rust targets the application's native code is built for, separated by spaces.
         type: string
         default: aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
-      android-build-tasks:
-        description: Gradle tasks and options that build everything the tests and the release use.
-        type: string
-        default: :app:assembleDebug :app:assembleRelease --stacktrace
       android-rust-directory:
-        description: The directory of the Cargo workspace the Android build compiles.
+        description: The directory of the Cargo workspace the application compiles.
         type: string
         default: "."
+      android-build-tasks:
+        description: Gradle tasks and options that build what is tested and released.
+        type: string
+        default: :app:assembleDebug :app:assembleRelease --stacktrace
+      android-apk:
+        description: The unsigned release APK Gradle builds, as a bash glob; it must match exactly one file.
+        type: string
+        default: app/build/outputs/apk/release/*.apk
+
+      # Docker.
+      build-docker:
+        description: Build every image on every Linux platform.
+        type: boolean
+        default: false
+      docker-images:
+        description: Images, one "TARGET IMAGE" per line (the Dockerfile stage, then the image name).
+        type: string
+        default: ""
+      docker-build-args:
+        description: Build arguments, one KEY=VALUE per line.
+        type: string
+        default: ""
+      docker-debian-suite:
+        description: >-
+          A Debian suite (such as trixie) whose archive state is passed as the build argument
+          SUITE_PACKAGES_VERSION (TRIXIE_PACKAGES_VERSION for trixie), so a rebuild picks up
+          updates.
+        type: string
+        default: ""
+    outputs:
+      skip:
+        description: '"true" when this run has nothing to do: another run handles the release, or it is a prerelease.'
+        value: ${{ jobs.plan.outputs.skip }}
+      tag:
+        description: The release tag of this run, or empty when the run is not for a release.
+        value: ${{ jobs.plan.outputs.tag }}
+      version:
+        description: The tag without its leading "v", or empty.
+        value: ${{ jobs.plan.outputs.version }}
 
 env:
   CARGO_TERM_COLOR: always
+  # Incremental data is large, and of no use to another job. The jobs that unpack a build
+  # set the same, since cargo's fingerprints include it.
+  CARGO_INCREMENTAL: 0
   RUST_BACKTRACE: 1
   RUST_FEATURES: ${{ inputs.rust-features }}
+  BUILD_ARGS: ${{ inputs.rust-build-args }}
 
 jobs:
   plan:
     name: Plan
     runs-on: ubuntu-latest
     outputs:
+      skip: ${{ steps.release.outputs.skip }}
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
       platforms: ${{ steps.plan.outputs.platforms }}
+      wheels: ${{ steps.plan.outputs.wheels }}
       primary: ${{ steps.plan.outputs.primary }}
-      python: ${{ steps.plan.outputs.python }}
-      skip: ${{ steps.plan.outputs.skip }}
-      rust: ${{ steps.units.outputs.rust }}
+      docker: ${{ steps.plan.outputs.docker }}
+      debian: ${{ steps.debian.outputs.version }}
     steps:
+      - id: release
+        uses: nercone-dev/workflows/actions/release@main
       - id: plan
         uses: nercone-dev/workflows/actions/plan@main
         with:
           platforms: ${{ inputs.platforms }}
           experimental-platforms: ${{ inputs.experimental-platforms }}
-          python-versions: ${{ inputs.python-versions }}
-          python-platforms: ${{ inputs.python-platforms }}
-          openssl-versions: ${{ inputs.openssl-versions }}
-      # One job per platform, which builds every profile, and on the first platform the feature
-      # sets and the documentation, and makes one artifact, build-rust-PLATFORM. The first profile
-      # is the tests' (everything the tests build, and clippy); the others are the release's (only
-      # what a release builds). The wheels are the exception: they are built in the manylinux
-      # container, which is the environment of the whole job, so a Linux platform has a second job
-      # for them, build-rust-PLATFORM-wheel.
-      - id: units
+          release-platforms: ${{ inputs.release-platforms }}
+          docker-images: ${{ inputs.docker-images }}
+      # The state of the archive, not a version: it changes whenever the suite or its
+      # security updates change, which is what a rebuild needs. Read once, for every image.
+      - id: debian
+        name: Read the state of the Debian archive
+        if: inputs.build-docker && inputs.docker-debian-suite != ''
         shell: bash
         env:
-          PLATFORMS: ${{ steps.plan.outputs.platforms }}
-          PRIMARY: ${{ steps.plan.outputs.primary }}
-          PROFILES: ${{ inputs.rust-profiles }}
-          SETS: ${{ inputs.rust-feature-sets }}
-          DOCS: ${{ inputs.rust-docs }}
-          WHEELS: ${{ inputs.rust-wheels }}
+          SUITE: ${{ inputs.docker-debian-suite }}
         run: |
           set -euo pipefail
-          rust=$(jq -cn --argjson platforms "$PLATFORMS" --argjson primary "$PRIMARY" --arg profiles "$PROFILES" --arg sets "$SETS" --arg docs "$DOCS" --arg wheels "$WHEELS" '
-            ([$profiles | splits("\\s+")] | map(select(. != ""))) as $profiles
-            | if ($profiles | length) == 0 then error("rust-profiles is empty") else . end
-            | [$platforms[] as $platform
-               | ($platform.platform == $primary.platform) as $first
-               | $platform + {kind: "main", artifact: ("build-rust-" + $platform.platform),
-                              sets: ($first and ($sets | gsub("\\s"; "") != "")),
-                              docs: ($first and $docs == "true")},
-                 (if $wheels == "true" and $platform.container != ""
-                  then $platform + {kind: "wheel", artifact: ("build-rust-" + $platform.platform + "-wheel"), sets: false, docs: false}
-                  else empty end)]')
-          echo "rust=$rust" >> "$GITHUB_OUTPUT"
+          hash() {
+            curl -fsSL "$1" | awk '/^SHA256:/ { in_sha = 1; next } in_sha && !found && / main\/binary-amd64\/Packages$/ { print $1; found = 1 }'
+          }
+          main=$(hash "https://deb.debian.org/debian/dists/$SUITE/Release")
+          security=$(hash "https://security.debian.org/debian-security/dists/$SUITE-security/Release")
+          [ -n "$main" ] && [ -n "$security" ] || { echo "::error::could not read the $SUITE archive"; exit 1; }
+          echo "version=${main:0:16}-${security:0:16}" | tee -a "$GITHUB_OUTPUT"
+
+      # The version is written once, here; every later job of the run takes the files from
+      # the artifact (actions/checkout), and release.yml commits them.
+      - if: inputs.version-files != '' && steps.release.outputs.tag != '' && steps.release.outputs.skip != 'true'
+        id: sources
+        # Not actions/checkout of this repository, which takes the version from the artifact:
+        # a re-run would find the one of its first attempt.
+        uses: actions/checkout@v7
+        with:
+          # A tag by name; see actions/checkout.
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
+          submodules: ${{ inputs.submodules }}
+          persist-credentials: false
+      - if: steps.sources.outcome == 'success'
+        uses: nercone-dev/workflows/actions/version@main
+        with:
+          version: ${{ steps.release.outputs.version }}
+          files: ${{ inputs.version-files }}
+      - name: Collect the files the version was written into
+        if: steps.sources.outcome == 'success'
+        shell: bash
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/written"
+          mkdir -p "$out/files"
+          echo "$VERSION" > "$out/version"
+          git rev-parse HEAD > "$out/commit"
+          git log -1 --format=%ct > "$out/time"
+          # None when the tag is on its version commit already (a release that is run again).
+          git diff --name-only -z | xargs -0 -r cp --parents -t "$out/files"
+          find "$out" -type f
+      - if: steps.sources.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-version
+          path: ${{ runner.temp }}/written
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
 
   rust:
-    name: Build Rust (${{ matrix.platform }}${{ matrix.kind == 'wheel' && ', wheel' || '' }})${{ matrix.experimental && ' [experimental]' || '' }}
+    name: Build Rust (${{ matrix.platform }})${{ matrix.experimental && ' [experimental]' || '' }}
     needs: plan
     if: inputs.build-rust && needs.plan.outputs.skip != 'true'
     runs-on: ${{ matrix.runner }}
-    container: ${{ matrix.kind == 'wheel' && matrix.container || '' }}
     continue-on-error: ${{ matrix.experimental }}
     # See .docs/design.md, "macOS runner queue".
-    concurrency:
-      group: ${{ matrix.runner == 'macos-latest' && 'runner-macos-latest' || format('{0}-{1}-{2}-{3}', github.run_id, github.job, strategy.job-index, inputs.rust-directory) }}
+    concurrency: &queue
+      group: ${{ matrix.runner == 'macos-latest' && 'runner-macos-latest' || format('{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
       queue: max
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.rust) }}
-    defaults:
+        include: ${{ fromJSON(needs.plan.outputs.platforms) }}
+    defaults: &rust-directory
       run:
         shell: bash
         working-directory: ${{ inputs.rust-directory }}
-    # Every job that builds on this one sets the same (actions/reuse-rust).
+    # The jobs that unpack the build set the same: cargo's fingerprints do not include it.
     env:
       MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment }}
     steps:
-      - uses: actions/checkout@v7
+      - &checkout
+        uses: nercone-dev/workflows/actions/checkout@main
         with:
-          # A tag by name; see test.yml.
-          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
           lfs: ${{ inputs.lfs }}
           submodules: ${{ inputs.submodules }}
-          persist-credentials: false
-      - name: Prepare the container
-        if: matrix.kind == 'wheel'
-        run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          # Python is for finding the target directory below, where jq may be missing.
-          echo "/opt/python/cp312-cp312/bin" >> "$GITHUB_PATH"
-      - uses: nercone-dev/workflows/actions/setup@main
+      - &setup
+        uses: nercone-dev/workflows/actions/setup@main
         with:
           environment-variables: ${{ inputs.environment-variables }}
           apt-packages: ${{ inputs.apt-packages }}
           dnf-packages: ${{ inputs.dnf-packages }}
           brew-packages: ${{ inputs.brew-packages }}
           choco-packages: ${{ inputs.choco-packages }}
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
+      - &toolchain
+        uses: dtolnay/rust-toolchain@stable
       - uses: nercone-dev/workflows/actions/cross@main
         with:
           cross: ${{ matrix.cross }}
@@ -267,154 +325,207 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ${{ inputs.rust-directory }}
-          key: ${{ matrix.artifact }}
-      # Before the build, so that what is built is newer than the sources.
-      - uses: nercone-dev/workflows/actions/stamp@main
-      # What test-rust builds and lints, with the tests' profile (the first).
-      - name: Build what the tests use
-        if: matrix.kind == 'main'
+          key: build-rust-${{ matrix.platform }}
+      # Word splitting of the argument lists is intended, here and below.
+      - name: Build the workspace and its tests
         env:
-          PROFILES: ${{ inputs.rust-profiles }}
-          CLIPPY: ${{ inputs.rust-clippy }}
-          CLIPPY_ARGS: ${{ inputs.rust-clippy-args }}
+          PROFILE: ${{ inputs.rust-profile }}
+        run: cargo build --workspace --all-targets --locked --profile "$PROFILE" $RUST_FEATURES
+      - name: Build what is released
+        if: inputs.rust-artifacts != '' && matrix.release
+        env:
+          TARGETS: ${{ inputs.rust-targets }}
+          PLATFORM: ${{ matrix.platform }}
+          PLATFORMS: ${{ needs.plan.outputs.platforms }}
         run: |
           set -euo pipefail
-          # No incremental data: it is large, and a restored copy is never used.
-          export CARGO_INCREMENTAL=0
-          profile="${PROFILES%% *}"
-          # Word splitting of the argument lists is intended.
-          cargo build --workspace --all-targets --locked --profile "$profile" $RUST_FEATURES
-          if [ "$CLIPPY" = true ]; then
-            cargo clippy --workspace --all-targets --locked --profile "$profile" $RUST_FEATURES -- $CLIPPY_ARGS
-          fi
-      # What a release builds, with the other profiles: the libraries and binaries, without
-      # tests, benches or lints.
-      - name: Build what the release uses
-        if: matrix.kind == 'main'
-        env:
-          PROFILES: ${{ inputs.rust-profiles }}
-        run: |
-          set -euo pipefail
-          export CARGO_INCREMENTAL=0
-          read -r -a profiles <<< "$PROFILES"
-          for profile in "${profiles[@]:1}"; do
-            cargo build --workspace --locked --profile "$profile" $RUST_FEATURES
-          done
-      # What test-rust-features builds, with the tests' profile.
-      - name: Build every feature set
-        if: matrix.kind == 'main' && matrix.sets
-        env:
-          PROFILES: ${{ inputs.rust-profiles }}
-          SETS: ${{ inputs.rust-feature-sets }}
-          CLIPPY: ${{ inputs.rust-clippy }}
-          CLIPPY_ARGS: ${{ inputs.rust-clippy-args }}
-        run: |
-          set -euo pipefail
-          export CARGO_INCREMENTAL=0
-          profile="${PROFILES%% *}"
-          while IFS= read -r set; do
-            [ -n "$(printf '%s' "$set" | tr -d '[:space:]')" ] || continue
-            echo "::group::$set"
-            cargo check --workspace --lib --locked --profile "$profile" $set
-            cargo build --workspace --all-targets --locked --profile "$profile" $set
-            if [ "$CLIPPY" = true ]; then
-              cargo clippy --workspace --all-targets --locked --profile "$profile" $set -- $CLIPPY_ARGS
-            fi
+          cargo build --locked $BUILD_ARGS
+          while read -r platform target; do
+            [ -n "$platform" ] || continue
+            [ -n "$target" ] || { echo "::error::rust-targets: \"$platform\" has no target"; exit 1; }
+            # A line naming a platform nothing is released for would never run.
+            printf '%s' "$PLATFORMS" | jq -e --arg p "$platform" 'any(.[]; .platform == $p and .release)' > /dev/null \
+              || { echo "::error::rust-targets names $platform, which nothing is released for"; exit 1; }
+            [ "$platform" = "$PLATFORM" ] || continue
+            rustup target add "$target"
+            echo "::group::$target"
+            cargo build --locked --target "$target" $BUILD_ARGS
             echo "::endgroup::"
-          done <<< "$SETS"
-      - name: Build the documentation
-        if: matrix.kind == 'main' && matrix.docs
+          done <<< "$TARGETS"
+      - name: Collect what is released
+        if: inputs.rust-artifacts != '' && matrix.release
         env:
-          PROFILES: ${{ inputs.rust-profiles }}
-          RUSTDOCFLAGS: -D warnings
+          ARTIFACTS: ${{ inputs.rust-artifacts }}
         run: |
-          export CARGO_INCREMENTAL=0
-          cargo doc --workspace --no-deps --locked --profile "${PROFILES%% *}" $RUST_FEATURES
-      # What the release builds into a wheel, in the container it is built in.
-      - name: Build what the wheels carry
-        if: matrix.kind == 'wheel'
-        env:
-          PROFILES: ${{ inputs.rust-profiles }}
-        run: |
-          export CARGO_INCREMENTAL=0
-          cargo build --lib --locked --profile "${PROFILES%% *}" $RUST_FEATURES
+          set -euo pipefail
+          shopt -s extglob nullglob
+          mkdir -p "$RUNNER_TEMP/rust"
+          set -f
+          patterns=($ARTIFACTS)
+          set +f
+          for pattern in "${patterns[@]}"; do
+            # A cross-built platform writes to target/TARGET/PROFILE (actions/cross); a glob
+            # cannot span that extra directory.
+            if [ -n "${CARGO_BUILD_TARGET:-}" ] && [[ "$pattern" == target/* && "$pattern" != "target/$CARGO_BUILD_TARGET/"* ]]; then
+              pattern="target/$CARGO_BUILD_TARGET/${pattern#target/}"
+            fi
+            matches=($pattern)
+            # nullglob keeps a path without wildcards whether it exists or not.
+            [ ${#matches[@]} -gt 0 ] && [ -e "${matches[0]}" ] || { echo "::error::$pattern matches nothing"; exit 1; }
+            cp -R "${matches[@]}" "$RUNNER_TEMP/rust/"
+          done
+          find "$RUNNER_TEMP/rust" -type f | sort
+      - if: inputs.rust-artifacts != '' && matrix.release
+        uses: nercone-dev/workflows/actions/upload@main
+        with:
+          name: rust-${{ matrix.platform }}
+          path: ${{ runner.temp }}/rust
       - name: Name what is packed
         id: paths
         run: |
           set -euo pipefail
           {
             echo "paths<<EOF"
-            if command -v jq > /dev/null; then
-              cargo metadata --no-deps --format-version 1 | jq -r .target_directory | tr -d '\r'
-            else
-              cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])'
-            fi
+            cargo metadata --no-deps --format-version 1 | jq -r .target_directory | tr -d '\r'
             echo "${CARGO_HOME:-$HOME/.cargo}/registry"
             echo "${CARGO_HOME:-$HOME/.cargo}/git"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
       - uses: nercone-dev/workflows/actions/pack@main
         with:
-          name: ${{ matrix.artifact }}
+          name: build-rust-${{ matrix.platform }}
           paths: ${{ steps.paths.outputs.paths }}
 
-  python:
-    name: Build Python ${{ matrix.python }}${{ matrix.openssl != '' && format(', OpenSSL {0}', matrix.openssl) || '' }} (${{ matrix.platform }})${{ matrix.experimental && ' [experimental]' || '' }}
+  rust-docs:
+    name: Build Rust Docs
     needs: plan
-    if: inputs.build-python && needs.plan.outputs.skip != 'true'
+    if: inputs.build-rust-docs && needs.plan.outputs.skip != 'true'
+    runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
+    defaults: *rust-directory
+    env:
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - *checkout
+      - *setup
+      - *toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.rust-directory }}
+          key: build-rust-docs
+      - name: cargo doc
+        id: doc
+        run: |
+          set -euo pipefail
+          cargo doc --workspace --no-deps --locked $RUST_FEATURES
+          echo "directory=$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory)/doc" >> "$GITHUB_OUTPUT"
+      - uses: nercone-dev/workflows/actions/upload@main
+        with:
+          name: rustdoc
+          path: ${{ steps.doc.outputs.directory }}
+
+  rust-crates:
+    name: Build Rust Crates
+    needs: plan
+    if: inputs.build-rust-crates && needs.plan.outputs.skip != 'true'
+    runs-on: ${{ fromJSON(needs.plan.outputs.primary).runner }}
+    defaults: *rust-directory
+    steps:
+      - *checkout
+      - *setup
+      - *toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.rust-directory }}
+          key: build-rust-crates
+      # Everything publish-rust of release.yml does but the upload. The files the version was
+      # written into are not committed yet, hence --allow-dirty.
+      - name: cargo publish --dry-run
+        env:
+          PUBLISH_ARGS: ${{ inputs.rust-publish-args }}
+        run: cargo publish --dry-run --allow-dirty --locked $RUST_FEATURES $PUBLISH_ARGS
+
+  python:
+    name: Build Python (${{ inputs.python-native-library != '' && matrix.platform || 'any' }})${{ matrix.experimental && ' [experimental]' || '' }}
+    # The library of a wheel is unpacked from rust, except in a container (below).
+    needs: [plan, rust]
+    if: ${{ !cancelled() && !failure() && inputs.build-python && needs.plan.outputs.skip != 'true' }}
     runs-on: ${{ matrix.runner }}
+    container: ${{ inputs.python-native-library != '' && matrix.container || '' }}
     continue-on-error: ${{ matrix.experimental }}
-    # See .docs/design.md, "macOS runner queue".
-    concurrency:
-      group: ${{ matrix.runner == 'macos-latest' && 'runner-macos-latest' || format('{0}-{1}-{2}-{3}', github.run_id, github.job, strategy.job-index, inputs.python-directory) }}
-      queue: max
+    concurrency: *queue
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.python) }}
+        # A pure Python package is built once.
+        include: ${{ inputs.python-native-library != '' && fromJSON(needs.plan.outputs.wheels) || fromJSON(format('[{0}]', needs.plan.outputs.primary)) }}
     defaults:
       run:
         shell: bash
-        working-directory: ${{ inputs.python-directory }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment }}
+      NATIVE: ${{ inputs.python-native-library }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          # A tag by name; see test.yml.
-          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
-          lfs: ${{ inputs.lfs }}
-          submodules: ${{ inputs.submodules }}
-          persist-credentials: false
-      - uses: nercone-dev/workflows/actions/setup@main
+      - *checkout
+      - if: inputs.python-native-library != '' && matrix.container != ''
+        name: Use a Python of the container
+        run: echo "/opt/python/cp312-cp312/bin" >> "$GITHUB_PATH"
+      - if: inputs.python-native-library != ''
+        uses: nercone-dev/workflows/actions/setup@main
         with:
           environment-variables: ${{ inputs.environment-variables }}
           apt-packages: ${{ inputs.apt-packages }}
+          dnf-packages: ${{ inputs.dnf-packages }}
           brew-packages: ${{ inputs.brew-packages }}
           choco-packages: ${{ inputs.choco-packages }}
-      - if: matrix.openssl != ''
-        uses: nercone-dev/workflows/actions/openssl@main
+      - if: inputs.python-native-library != ''
+        uses: dtolnay/rust-toolchain@stable
+      # A Linux library that runs on other distributions is compiled in the manylinux
+      # container, whose C library is older than the runner's.
+      - if: inputs.python-native-library != '' && matrix.container != ''
+        uses: Swatinem/rust-cache@v2
         with:
-          version: ${{ matrix.openssl }}
-          repository: ${{ inputs.openssl-repository }}
-          variable: ${{ inputs.openssl-variable }}
-      - id: uv
-        uses: nercone-dev/workflows/actions/uv@main
+          workspaces: ${{ inputs.rust-directory }}
+          key: build-python-${{ matrix.platform }}
+      - if: inputs.python-native-library != '' && matrix.container == ''
+        uses: nercone-dev/workflows/actions/unpack@main
         with:
-          python-version: ${{ matrix.python }}
-          directory: ${{ inputs.python-directory }}
-          pack: true
-      # The dependencies only: the project is installed by the job that tests it, from its own sources.
-      - name: Create the environment
+          name: build-rust-${{ matrix.platform }}
+      - name: Build the library into the package
+        if: inputs.python-native-library != ''
+        working-directory: ${{ inputs.rust-directory }}
+        env:
+          DESTINATION: ${{ inputs.python-directory }}/${{ inputs.python-native-destination }}
         run: |
           set -euo pipefail
-          if [ -f uv.lock ]; then
-            uv sync --locked --no-install-project
-          else
-            uv sync --no-install-project
-          fi
-      - uses: nercone-dev/workflows/actions/pack@main
+          shopt -s extglob nullglob
+          destination="$GITHUB_WORKSPACE/$DESTINATION"
+          cargo build --locked $BUILD_ARGS
+          matches=($NATIVE)
+          [ ${#matches[@]} -gt 0 ] && [ -e "${matches[0]}" ] || { echo "::error::$NATIVE matches nothing"; exit 1; }
+          [ -d "$destination" ] || { echo "::error::$DESTINATION is not a directory"; exit 1; }
+          cp "${matches[@]}" "$destination/"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          name: build-python-${{ matrix.python }}${{ matrix.openssl != '' && format('-openssl{0}', matrix.openssl) || '' }}-${{ matrix.platform }}
-          paths: ${{ steps.uv.outputs.paths }}
+          python-version: ${{ inputs.python-native-library == '' && inputs.python-version || '' }}
+      - name: uv build
+        working-directory: ${{ inputs.python-directory }}
+        env:
+          WHEEL: ${{ matrix.wheel }}
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          if [ -n "$NATIVE" ]; then
+            uv build --wheel
+            # The wheel carries a library for one platform only.
+            uvx --from wheel wheel tags --platform-tag "$WHEEL" --remove dist/*.whl
+          else
+            uv build
+          fi
+          ls -l dist
+      - uses: nercone-dev/workflows/actions/upload@main
+        with:
+          name: python-${{ inputs.python-native-library != '' && matrix.platform || 'any' }}
+          path: ${{ inputs.python-directory }}/dist
 
   android:
     name: Build Android
@@ -429,18 +540,13 @@ jobs:
         env:
           NDK: ${{ inputs.android-ndk }}
         run: '[ -n "$NDK" ] || { echo "::error::build-android needs android-ndk"; exit 1; }'
-      - uses: actions/checkout@v7
-        with:
-          # A tag by name; see test.yml.
-          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || '' }}
-          lfs: ${{ inputs.lfs }}
-          submodules: ${{ inputs.submodules }}
-          persist-credentials: false
+      - *checkout
+      - *setup
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: ${{ inputs.android-java }}
-      - uses: dtolnay/rust-toolchain@stable
+      - *toolchain
       - name: Add the Rust targets
         env:
           TARGETS: ${{ inputs.android-rust-targets }}
@@ -453,10 +559,23 @@ jobs:
         with:
           packages: platform-tools ndk;${{ inputs.android-ndk }}
       - uses: gradle/actions/setup-gradle@v6
-      - uses: nercone-dev/workflows/actions/stamp@main
       - uses: nercone-dev/workflows/actions/gradle@main
         with:
           tasks: ${{ inputs.android-build-tasks }}
+      - name: Collect the APK
+        env:
+          APK: ${{ inputs.android-apk }}
+        run: |
+          set -euo pipefail
+          shopt -s extglob nullglob
+          matches=($APK)
+          [ ${#matches[@]} -eq 1 ] && [ -f "${matches[0]}" ] || { echo "::error::$APK matches ${#matches[@]} files, not one"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/android"
+          cp "${matches[0]}" "$RUNNER_TEMP/android/unsigned.apk"
+      - uses: nercone-dev/workflows/actions/upload@main
+        with:
+          name: android-unsigned
+          path: ${{ runner.temp }}/android
       - name: Name what is packed
         id: paths
         working-directory: ${{ inputs.android-rust-directory }}
@@ -464,7 +583,7 @@ jobs:
           set -euo pipefail
           {
             echo "paths<<EOF"
-            cargo metadata --no-deps --format-version 1 | jq -r .target_directory | tr -d '\r'
+            cargo metadata --no-deps --format-version 1 | jq -r .target_directory
             echo "${CARGO_HOME:-$HOME/.cargo}/registry"
             echo "${CARGO_HOME:-$HOME/.cargo}/git"
             echo "$HOME/.gradle/caches"
@@ -480,3 +599,59 @@ jobs:
         with:
           name: build-android
           paths: ${{ steps.paths.outputs.paths }}
+
+  docker:
+    name: Build Docker ${{ matrix.image }} (${{ matrix.platform }})${{ matrix.experimental && ' [experimental]' || '' }}
+    needs: plan
+    if: inputs.build-docker && needs.plan.outputs.skip != 'true'
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.docker) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *checkout
+      - name: Assemble the build arguments
+        id: arguments
+        env:
+          ARGUMENTS: ${{ inputs.docker-build-args }}
+          SUITE: ${{ inputs.docker-debian-suite }}
+          DEBIAN: ${{ needs.plan.outputs.debian }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/image"
+          delimiter="EOF-$(openssl rand -hex 16)"
+          {
+            echo "arguments<<$delimiter"
+            [ -z "$ARGUMENTS" ] || echo "$ARGUMENTS"
+            [ -z "$DEBIAN" ] || echo "${SUITE^^}_PACKAGES_VERSION=$DEBIAN"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v4
+      # Into a file, not a registry: release.yml publishes it once the tests have passed.
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          platforms: linux/${{ matrix.docker }}
+          pull: true
+          build-args: ${{ steps.arguments.outputs.arguments }}
+          # The revision is the commit the Build started from, not a version commit.
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          outputs: type=oci,dest=${{ runner.temp }}/image/image.tar
+          cache-from: type=gha,scope=${{ matrix.target }}-${{ matrix.docker }}
+          # A pull request reads the cache of the default branch, and leaves it alone.
+          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode=max,scope={0}-{1}', matrix.target, matrix.docker) || '' }}
+      - uses: nercone-dev/workflows/actions/upload@main
+        with:
+          name: docker+${{ matrix.image }}+${{ matrix.docker }}
+          path: ${{ runner.temp }}/image
+          retention-days: 1
+          # The layers are compressed already.
+          compression-level: 0

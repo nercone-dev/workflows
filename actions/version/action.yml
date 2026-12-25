@@ -1,0 +1,87 @@
+name: Version
+description: >-
+  Writes a version into the files of the checkout that carry it, and updates the lock files
+  beside them. Fails for a file that has no version to replace. Runs on Linux.
+
+inputs:
+  version:
+    description: MAJOR.MINOR.PATCH.
+    required: true
+  files:
+    description: >-
+      The files, separated by spaces: pyproject.toml, Cargo.toml, package.json or
+      build.gradle.kts, each in any directory.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+    - name: Write the version
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        FILES: ${{ inputs.files }}
+      run: |
+        set -euo pipefail
+        fail() { echo "::error::$*"; exit 1; }
+        [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || fail "\"$VERSION\" is not MAJOR.MINOR.PATCH"
+        major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
+
+        # Sets "version = ..." in the first of the given TOML tables that the file has.
+        toml() {
+          local file=$1 table range
+          shift
+          for table in "$@"; do
+            grep -qxF "[$table]" "$file" || continue
+            range="/^\[${table//./\\.}\]\$/,/^\[/"
+            sed -i "${range}s/^version = \".*\"/version = \"$VERSION\"/" "$file"
+            sed -n "${range}p" "$file" | grep -qxF "version = \"$VERSION\"" || fail "$file has no version in [$table]"
+            return
+          done
+          fail "$file has none of the tables $*"
+        }
+
+        cargo_directories=()
+        for file in $FILES; do
+          [ -f "$file" ] || fail "$file does not exist"
+          directory=$(dirname "$file")
+          case "$(basename "$file")" in
+            pyproject.toml)
+              toml "$file" project
+              [ ! -f "$directory/uv.lock" ] || (cd "$directory" && uv lock)
+              ;;
+            Cargo.toml)
+              toml "$file" workspace.package package
+              # The path dependencies between the crates of a workspace carry the version too,
+              # which crates.io requires and resolves.
+              awk -v version="$VERSION" '
+                /^\[/ { dependencies = ($0 ~ /^\[(workspace\.|dev-|build-|target\..*\.)?dependencies\]$/) }
+                dependencies && /path = / { gsub(/version = "[^"]*"/, "version = \"" version "\"") }
+                { print }
+              ' "$file" > "$file.new"
+              cat "$file.new" > "$file"
+              rm "$file.new"
+              cargo_directories+=("$directory")
+              ;;
+            package.json)
+              (cd "$directory" && npm pkg set version="$VERSION")
+              [ ! -f "$directory/package-lock.json" ] || (cd "$directory" && npm install --package-lock-only --ignore-scripts)
+              ;;
+            build.gradle.kts)
+              # versionCode must grow with every release: MAJOR*10000 + MINOR*100 + PATCH.
+              [ "$minor" -lt 100 ] && [ "$patch" -lt 100 ] || fail "versionCode needs MINOR and PATCH below 100"
+              code=$(( major * 10000 + minor * 100 + patch ))
+              sed -i "s/^\( *\)versionName = \".*\"/\1versionName = \"$VERSION\"/; s/^\( *\)versionCode = .*/\1versionCode = $code/" "$file"
+              grep -q "versionName = \"$VERSION\"" "$file" && grep -q "versionCode = $code\$" "$file" \
+                || fail "$file has no versionName and versionCode"
+              ;;
+            *) fail "the version of $file cannot be written; see docs/build.md, \"The version\"" ;;
+          esac
+        done
+        # Only once every file is written: a member that still requires the old version of
+        # another stops cargo at a new major version.
+        for directory in ${cargo_directories[@]+"${cargo_directories[@]}"}; do
+          (cd "$directory" && cargo update --workspace)
+        done
+        git status --short

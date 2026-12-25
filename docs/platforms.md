@@ -1,9 +1,6 @@
 # Platforms
 
-The `platforms` and `experimental-platforms` inputs take these names, written `ARCH-PLATFORM`
-(`x86_64-linux`). The reverse, `PLATFORM-ARCH` (`linux-x86_64`), is accepted and means the same;
-the jobs, artifacts and the plan's `platform` key always use the first form. The same goes for the
-platform in `rust-targets` and `rust-target-checks` lines.
+The inputs that take platforms use these names, written `ARCH-OS`:
 
 | Name | Runner | Rust target | Python wheel tag | Notes |
 |---|---|---|---|---|
@@ -18,7 +15,7 @@ platform in `rust-targets` and `rust-target-checks` lines.
 | `aarch64-windows` | `windows-11-arm` | `aarch64-pc-windows-msvc` | `win_arm64` | |
 | `riscv64-linux` | `ubuntu-latest` | `riscv64gc-unknown-linux-gnu` | | Cross-built; tests run under QEMU |
 
-An unknown name, a name listed twice (in either form), or an empty `platforms` stops the run in its
+An unknown name, a name listed twice, or an empty `platforms` stops the run in its
 `Plan` job. A name in both lists counts as required.
 
 ## Cross-built platforms
@@ -26,13 +23,11 @@ An unknown name, a name listed twice (in either form), or an empty `platforms` s
 GitHub has no runners for 32-bit or RISC-V machines, so the four names marked cross-built are built on the
 runner of a 64-bit platform of the same OS, with `CARGO_BUILD_TARGET` set to their Rust target by
 `actions/cross` (which also installs the C and C++ compilers and, for ARM and RISC-V, the QEMU user-mode
-emulator that runs the tests). `cargo build`, `test` and `clippy` need no extra arguments, but
-the output is in `target/TARGET/PROFILE`. In a release's `rust-artifacts`, write
-`target/release/NAME` for every platform: on a cross-built one it is read as
-`target/TARGET/release/NAME`.
+emulator that runs the tests). `cargo build`, `test` and `clippy` need no extra arguments. The
+output is in `target/TARGET/PROFILE`; `rust-artifacts` paths under `target/` are read there.
 
-A cross-built platform supports the Build, `test-rust` and `build-rust` jobs. It does not
-support Python, the C ABI tests, Docker or benchmarks: their matrices skip it, and naming one
+A cross-built platform supports `build-rust` and `test-rust`. It does not support Python, the
+C ABI tests, Docker or benchmarks: their jobs leave it out, and naming one
 in `python-platforms` or `ffi-platforms` stops the run in its `Plan` job. `platforms` needs at
 least one platform that is not cross-built; the first of those is the one jobs that run once use.
 
@@ -40,9 +35,10 @@ Not offered: 32-bit macOS (Rust dropped it), RISC-V 32-bit (Rust has only tier 3
 no Linux or Windows toolchain exists to link them), and 32-bit ARM on Windows (a tier 3 target
 without a prebuilt standard library).
 
-Jobs that run once (`test-rust-docs`, `test-go`, `test-swift`, `test-js`, `test-android`,
-`build-rust-docs`, `build-android`, a pure Python `build-python`) run on the first name of
-`platforms` that is not cross-built. Docker jobs run on the Linux names only.
+Jobs that run once (`build-rust-docs`, `build-rust-crates`, a pure Python `build-python`,
+`build-android`, `test-rust-features`, `test-rust-miri`, `test-go`, `test-swift`, `test-js`,
+`test-android`) run on the first name of `platforms` that is not cross-built. Docker jobs run on the
+Linux names only.
 
 ## The macOS queue
 

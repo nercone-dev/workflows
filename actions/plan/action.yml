@@ -1,27 +1,27 @@
 name: Plan
-description: >-
-  Turns the space-separated lists the shared workflows take into job matrices,
-  and reads the release (tag and version) that the run belongs to.
+description: Turns the lists the shared workflows take into job matrices.
 
 inputs:
   platforms:
-    description: Platforms that must pass, separated by spaces (see docs/platforms.md).
+    description: Platforms that must pass, separated by spaces (docs/platforms.md).
     required: true
   experimental-platforms:
     description: Platforms that run but may fail without failing the workflow.
     default: ""
+  release-platforms:
+    description: The platforms something is released for, each one of platforms. Empty means all of them.
+    default: ""
+  python-platforms:
+    description: The platforms of the Python matrix. Empty means every platform that is not cross-built.
+    default: ""
   python-versions:
     description: Python versions, separated by spaces.
     default: ""
-  python-platforms:
-    description: >-
-      Platforms of the Python matrix, separated by spaces, each one of
-      platforms and not cross-built. Empty means every platform that is not cross-built.
+  openssl-versions:
+    description: OpenSSL version lines (such as 3 or 3.5), separated by spaces.
     default: ""
   ffi-platforms:
-    description: >-
-      Platforms of the C ABI tests, separated by spaces, each one of
-      platforms and not cross-built. Empty means every platform that is not cross-built.
+    description: The platforms of the C ABI tests. Empty means every platform that is not cross-built.
     default: ""
   node-versions:
     description: Node.js versions, separated by spaces.
@@ -29,60 +29,40 @@ inputs:
   partitions:
     description: The number of parts a job that can be split is split into.
     default: "1"
-  openssl-versions:
-    description: OpenSSL version lines (such as 3 or 3.5), separated by spaces.
-    default: ""
   docker-images:
-    description: >-
-      Docker images, one per line: the Dockerfile stage (target), then the
-      image name, separated by spaces.
+    description: Docker images, one "TARGET IMAGE" per line (the Dockerfile stage, then the image name).
     default: ""
-  token:
-    description: Token that may read the repository's releases.
-    default: ${{ github.token }}
 
+# Every output is JSON. A platform is an object with the keys of the table below and
+# platform (its name), experimental and release.
 outputs:
   platforms:
-    description: >-
-      JSON list of platform objects, the experimental and cross-built ones included.
+    description: Every platform.
     value: ${{ steps.plan.outputs.platforms }}
   native:
-    description: JSON list of the platform objects that are not cross-built.
+    description: The platforms that are not cross-built.
     value: ${{ steps.plan.outputs.native }}
   primary:
-    description: JSON object of the first platform that is not cross-built, for jobs that run once.
+    description: The first platform that is not cross-built, for jobs that run once.
     value: ${{ steps.plan.outputs.primary }}
+  wheels:
+    description: The platforms native wheels are released for, those not cross-built.
+    value: ${{ steps.plan.outputs.wheels }}
   python:
-    description: JSON list of platform objects with python and openssl keys.
+    description: The platforms of the Python matrix, once per version, with the keys python and openssl.
     value: ${{ steps.plan.outputs.python }}
   ffi:
-    description: JSON list of the platform objects of the C ABI tests.
+    description: The platforms of the C ABI tests.
     value: ${{ steps.plan.outputs.ffi }}
-  partitions:
-    description: JSON list of the parts "1/N" to "N/N".
-    value: ${{ steps.plan.outputs.partitions }}
   node:
-    description: JSON list of the primary platform object with a node key.
+    description: The Node.js versions.
     value: ${{ steps.plan.outputs.node }}
+  partitions:
+    description: The parts, "1/N" to "N/N".
+    value: ${{ steps.plan.outputs.partitions }}
   docker:
-    description: >-
-      JSON list of the Linux platform objects with target, image and docker
-      (the Docker architecture) keys, one per image and platform.
+    description: The Linux platforms, once per image, with the keys target, image and docker (Docker's name of the architecture).
     value: ${{ steps.plan.outputs.docker }}
-  images:
-    description: JSON list of the images, objects with target and image keys.
-    value: ${{ steps.plan.outputs.images }}
-  tag:
-    description: The release tag of this run, or empty when the run is not for a release.
-    value: ${{ steps.release.outputs.tag }}
-  version:
-    description: The tag without its leading "v", or empty.
-    value: ${{ steps.release.outputs.version }}
-  skip:
-    description: >-
-      "true" when another run handles this release (see .docs/design.md,
-      "Two triggers for one release"), otherwise "false".
-    value: ${{ steps.release.outputs.skip }}
 
 runs:
   using: composite
@@ -92,109 +72,76 @@ runs:
       env:
         PLATFORMS: ${{ inputs.platforms }}
         EXPERIMENTAL: ${{ inputs.experimental-platforms }}
-        PYTHON_VERSIONS: ${{ inputs.python-versions }}
+        RELEASE_PLATFORMS: ${{ inputs.release-platforms }}
         PYTHON_PLATFORMS: ${{ inputs.python-platforms }}
-        FFI_PLATFORMS: ${{ inputs.ffi-platforms }}
-        PARTITIONS: ${{ inputs.partitions }}
-        NODE_VERSIONS: ${{ inputs.node-versions }}
+        PYTHON_VERSIONS: ${{ inputs.python-versions }}
         OPENSSL_VERSIONS: ${{ inputs.openssl-versions }}
+        FFI_PLATFORMS: ${{ inputs.ffi-platforms }}
+        NODE_VERSIONS: ${{ inputs.node-versions }}
+        PARTITIONS: ${{ inputs.partitions }}
         DOCKER_IMAGES: ${{ inputs.docker-images }}
+      # A "cross" platform has no runner of its own: it is built, and its tests are run, on
+      # the runner of a 64-bit platform of the same OS (actions/cross). "deployment" is the
+      # oldest macOS the binaries are built for, "container" the manylinux image Linux wheels
+      # are built in, "wheel" the platform tag of a wheel.
       run: |
         set -euo pipefail
-
-        # One entry per supported platform. A "cross" platform has no runner of
-        # its own: it is built, and its tests are run, on the runner of a 64-bit
-        # platform of the same OS (actions/cross). "deployment" is the oldest macOS
-        # the binaries are built for, "container" the manylinux image Linux
-        # wheels are built in, "wheel" the platform tag of such a wheel.
         table='{
-          "x86_32-linux":   {"os": "linux",   "arch": "x86_32",  "runner": "ubuntu-latest",    "target": "i686-unknown-linux-gnu",      "container": "", "wheel": "", "deployment": "", "cross": true},
-          "x86_32-windows": {"os": "windows", "arch": "x86_32",  "runner": "windows-latest",   "target": "i686-pc-windows-msvc",        "container": "", "wheel": "", "deployment": "", "cross": true},
-          "x86_64-linux":   {"os": "linux",   "arch": "x86_64",  "runner": "ubuntu-latest",    "target": "x86_64-unknown-linux-gnu",  "container": "quay.io/pypa/manylinux_2_28_x86_64",  "wheel": "manylinux_2_28_x86_64",  "deployment": "", "cross": false},
-          "x86_64-macos":   {"os": "macos",   "arch": "x86_64",  "runner": "macos-15-intel",   "target": "x86_64-apple-darwin",       "container": "", "wheel": "macosx_10_12_x86_64", "deployment": "10.12", "cross": false},
-          "x86_64-windows": {"os": "windows", "arch": "x86_64",  "runner": "windows-latest",   "target": "x86_64-pc-windows-msvc",    "container": "", "wheel": "win_amd64",           "deployment": "", "cross": false},
-          "aarch32-linux":  {"os": "linux",   "arch": "aarch32", "runner": "ubuntu-latest",    "target": "armv7-unknown-linux-gnueabihf", "container": "", "wheel": "", "deployment": "", "cross": true},
-          "aarch64-linux":  {"os": "linux",   "arch": "aarch64", "runner": "ubuntu-24.04-arm", "target": "aarch64-unknown-linux-gnu", "container": "quay.io/pypa/manylinux_2_28_aarch64", "wheel": "manylinux_2_28_aarch64", "deployment": "", "cross": false},
-          "aarch64-macos":  {"os": "macos",   "arch": "aarch64", "runner": "macos-latest",     "target": "aarch64-apple-darwin",      "container": "", "wheel": "macosx_11_0_arm64",   "deployment": "11.0", "cross": false},
-          "aarch64-windows":{"os": "windows", "arch": "aarch64", "runner": "windows-11-arm",   "target": "aarch64-pc-windows-msvc",   "container": "", "wheel": "win_arm64",           "deployment": "", "cross": false},
-          "riscv64-linux":  {"os": "linux",   "arch": "riscv64", "runner": "ubuntu-latest",    "target": "riscv64gc-unknown-linux-gnu", "container": "", "wheel": "", "deployment": "", "cross": true}
+          "x86_64-linux":    {"runner": "ubuntu-latest",    "target": "x86_64-unknown-linux-gnu",  "wheel": "manylinux_2_28_x86_64",  "container": "quay.io/pypa/manylinux_2_28_x86_64"},
+          "aarch64-linux":   {"runner": "ubuntu-24.04-arm", "target": "aarch64-unknown-linux-gnu", "wheel": "manylinux_2_28_aarch64", "container": "quay.io/pypa/manylinux_2_28_aarch64"},
+          "x86_64-macos":    {"runner": "macos-15-intel",   "target": "x86_64-apple-darwin",       "wheel": "macosx_10_12_x86_64",    "deployment": "10.12"},
+          "aarch64-macos":   {"runner": "macos-latest",     "target": "aarch64-apple-darwin",      "wheel": "macosx_11_0_arm64",      "deployment": "11.0"},
+          "x86_64-windows":  {"runner": "windows-latest",   "target": "x86_64-pc-windows-msvc",    "wheel": "win_amd64"},
+          "aarch64-windows": {"runner": "windows-11-arm",   "target": "aarch64-pc-windows-msvc",   "wheel": "win_arm64"},
+          "x86_32-linux":    {"runner": "ubuntu-latest",    "target": "i686-unknown-linux-gnu",        "cross": true},
+          "aarch32-linux":   {"runner": "ubuntu-latest",    "target": "armv7-unknown-linux-gnueabihf", "cross": true},
+          "riscv64-linux":   {"runner": "ubuntu-latest",    "target": "riscv64gc-unknown-linux-gnu",   "cross": true},
+          "x86_32-windows":  {"runner": "windows-latest",   "target": "i686-pc-windows-msvc",          "cross": true}
         }'
+        jq -rn --argjson table "$table" '
+          def words: [splits("\\s+") | select(. != "")];
+          # The entries of $from that the input $name names; all of them when it names none.
+          def subset($name; $from):
+            words as $names
+            | ($names - [$from[].platform]) as $unknown
+            | if $unknown != [] then error("\($name): \($unknown | join(" ")) is not in platforms, or is cross-built and cannot be here") else . end
+            | $from | map(select($names == [] or (.platform | IN($names[]))));
 
-        platforms=$(jq -cn --argjson table "$table" --arg required "$PLATFORMS" --arg experimental "$EXPERIMENTAL" '
-          def words: [splits("\\s+")] | map(select(. != ""));
-          # The canonical name is ARCH-PLATFORM; PLATFORM-ARCH is accepted too.
-          def canonical: if $table[.] != null then . else (split("-")) as $part | if ($part | length) == 2 and $table[$part[1] + "-" + $part[0]] != null then $part[1] + "-" + $part[0] else . end end;
-          def entry($name; $experimental):
-            if $table[$name] == null then error("unknown platform \"\($name)\"; see docs/platforms.md")
-            else $table[$name] + {platform: $name, experimental: $experimental} end;
-          ($required | words | map(canonical)) as $required
-          | ($experimental | words | map(canonical)) as $experimental
-          | if ($required | length) == 0 then error("platforms is empty") else . end
-          | [($required[] | entry(.; false)), ($experimental[] | select(. as $name | $required | index($name) | not) | entry(.; true))]
-          | unique_by(.platform) as $unique
-          | if ($unique | length) != length then error("a platform is listed twice") else . end')
-
-        # Jobs that run once, and everything a cross platform cannot do (Python,
-        # the C ABI tests, Docker, benchmarks), use the platforms that run natively.
-        native=$(jq -c 'map(select(.cross | not)) | if length == 0 then error("platforms needs a platform that is not cross-built") else . end' <<< "$platforms")
-
-        python=$(jq -cn --argjson table "$table" --argjson platforms "$platforms" --argjson native "$native" --arg versions "$PYTHON_VERSIONS" --arg openssl "$OPENSSL_VERSIONS" --arg only "$PYTHON_PLATFORMS" '
-          def words: [splits("\\s+")] | map(select(. != ""));
-          # ARCH-PLATFORM is canonical; PLATFORM-ARCH is accepted too.
-          def canonical: if $table[.] != null then . else (split("-")) as $part | if ($part | length) == 2 and $table[$part[1] + "-" + $part[0]] != null then $part[1] + "-" + $part[0] else . end end;
-          ($versions | words) as $versions
-          | ($openssl | words | if length == 0 then [""] else . end) as $openssl
-          | ($only | words | map(canonical)) as $only
-          | if ($only | map(select(. as $name | $platforms | any(.platform == $name and .cross))) | length) > 0
-            then error("python-platforms: a cross-built platform has no Python") else . end
-          | [$native[] | select(($only | length) == 0 or (.platform as $name | $only | index($name) != null))] as $selected
-          | if ($only | length) != 0 and ($only | map(select(. as $name | $platforms | map(.platform) | index($name) | not)) | length) > 0
-            then error("python-platforms: a platform is not in platforms") else . end
-          | [$selected[] as $platform | $versions[] as $version | $openssl[] as $major
-             | $platform + {python: $version, openssl: $major}]')
-
-        ffi=$(jq -cn --argjson table "$table" --argjson platforms "$platforms" --argjson native "$native" --arg only "$FFI_PLATFORMS" '
-          def canonical: if $table[.] != null then . else (split("-")) as $part | if ($part | length) == 2 and $table[$part[1] + "-" + $part[0]] != null then $part[1] + "-" + $part[0] else . end end;
-          ([$only | splits("\\s+")] | map(select(. != "") | canonical)) as $only
-          | if ($only | map(select(. as $name | $platforms | map(.platform) | index($name) | not)) | length) > 0
-            then error("ffi-platforms: a platform is not in platforms") else . end
-          | if ($only | map(select(. as $name | $platforms | any(.platform == $name and .cross))) | length) > 0
-            then error("ffi-platforms: a cross-built platform cannot run the C ABI tests") else . end
-          | [$native[] | select(($only | length) == 0 or (.platform as $name | $only | index($name) != null))]')
-
-        node=$(jq -cn --argjson native "$native" --arg versions "$NODE_VERSIONS" '
-          [([$versions | splits("\\s+")] | map(select(. != "")))[] as $version | $native[0] + {node: $version}]')
-
-        partitions=$(jq -cn --arg count "$PARTITIONS" '
-          ($count | tonumber) as $count
-          | if $count < 1 or $count != ($count | floor) then error("partitions must be a positive integer") else . end
-          | [range(1; $count + 1) | "\(.)/\($count)"]')
-
-        images=$(jq -cn --arg lines "$DOCKER_IMAGES" '
-          [$lines | split("\n")[] | split(" ") | map(select(. != "")) | select(length > 0)
-           | if length != 2 then error("docker-images: \"\(join(" "))\" is not \"TARGET IMAGE\"")
-             elif (.[1] | test("^[a-z0-9][a-z0-9._-]*$") | not) then error("docker-images: \"\(.[1])\" is not a lowercase image name without /")
-             else {target: .[0], image: .[1]} end]')
-
-        docker=$(jq -cn --argjson native "$native" --argjson images "$images" '
-          {"x86_64": "amd64", "aarch64": "arm64"} as $architectures
-          | [$native[] | select(.os == "linux")] as $linux
-          | if ($images | length) > 0 and ($linux | length) == 0 then error("Docker images need a linux platform") else . end
-          | [$linux[] as $platform | $images[] as $image | $platform + $image + {docker: $architectures[$platform.arch]}]')
-
-        {
-          echo "platforms=$platforms"
-          echo "native=$native"
-          echo "primary=$(jq -c '.[0]' <<< "$native")"
-          echo "python=$python"
-          echo "node=$node"
-          echo "partitions=$partitions"
-          echo "ffi=$ffi"
-          echo "images=$images"
-          echo "docker=$docker"
-        } >> "$GITHUB_OUTPUT"
-
-    - id: release
-      uses: nercone-dev/workflows/actions/release@main
-      with:
-        token: ${{ inputs.token }}
+          ($ENV.PLATFORMS | words) as $required
+          | (($ENV.EXPERIMENTAL | words) - $required) as $experimental
+          | ($required + $experimental) as $names
+          | if $required == [] then error("platforms is empty") else . end
+          | if ($names | unique | length) != ($names | length) then error("a platform is listed twice") else . end
+          | [$names[] as $name
+             | ($table[$name] // error("unknown platform \"\($name)\"; see docs/platforms.md"))
+             | {container: "", wheel: "", deployment: "", cross: false} + .
+               + {platform: $name, arch: ($name | split("-")[0]), os: ($name | split("-")[1]),
+                  experimental: ($name | IN($experimental[]))}] as $all
+          | ($ENV.RELEASE_PLATFORMS | subset("release-platforms"; $all) | map(.platform)) as $release
+          | ($all | map(.release = (.platform | IN($release[])))) as $platforms
+          | ($platforms | map(select(.cross | not))) as $native
+          | if $native == [] then error("platforms needs a platform that is not cross-built") else . end
+          | [$ENV.DOCKER_IMAGES | splits("\n") | words | select(. != [])
+             | if length != 2 then error("docker-images: \"\(join(" "))\" is not \"TARGET IMAGE\"")
+               elif .[1] | test("^[a-z0-9][a-z0-9._-]*$") | not then error("docker-images: \"\(.[1])\" is not a lowercase image name without /")
+               else {target: .[0], image: .[1]} end] as $images
+          | ($native | map(select(.os == "linux"))) as $linux
+          | if $images != [] and $linux == [] then error("Docker images need a linux platform") else . end
+          | ($ENV.PARTITIONS | tonumber) as $partitions
+          | if $partitions < 1 or $partitions != ($partitions | floor) then error("partitions is not a positive integer") else . end
+          | {
+              platforms: $platforms,
+              native: $native,
+              primary: $native[0],
+              wheels: ($native | map(select(.release))),
+              python: [($ENV.PYTHON_PLATFORMS | subset("python-platforms"; $native))[] as $platform
+                       | ($ENV.PYTHON_VERSIONS | words)[] as $python
+                       | ($ENV.OPENSSL_VERSIONS | words | if . == [] then [""] else . end)[] as $openssl
+                       | $platform + {python: $python, openssl: $openssl}],
+              ffi: ($ENV.FFI_PLATFORMS | subset("ffi-platforms"; $native)),
+              node: ($ENV.NODE_VERSIONS | words),
+              partitions: [range(1; $partitions + 1) | "\(.)/\($partitions)"],
+              docker: [$linux[] as $platform | $images[] | $platform + . + {docker: {x86_64: "amd64", aarch64: "arm64"}[$platform.arch]}]
+            }
+          | to_entries[] | "\(.key)=\(.value | tojson)"
+        ' | tee -a "$GITHUB_OUTPUT"

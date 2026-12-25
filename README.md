@@ -1,36 +1,43 @@
 # workflows
 
-Shared GitHub Actions workflows of the nercone repositories: one `build`, one `test`, one `release`,
-one `bench` and one `fuzz` for every project, whatever its languages. A repository keeps only thin
-callers that say which jobs it needs and where its sources are.
+Shared GitHub Actions workflows of the nercone repositories, whatever their languages. A
+repository keeps only thin callers that say which jobs it needs and where its sources are.
 
-| Workflow | Jobs |
-|---|---|
-| [`build.yml`](.github/workflows/build.yml) | `rust`, `python`, `android`: the environment the jobs below unpack instead of preparing it each |
-| [`test.yml`](.github/workflows/test.yml) | `test-rust`, `test-rust-features`, `test-rust-miri`, `test-rust-docs`, `test-ffi`, `test-python`, `test-go`, `test-swift`, `test-js`, `test-android`, `test-docker`, `test-osv`, `test-rust-deny`, `test-codeql` |
-| [`release.yml`](.github/workflows/release.yml) | `version`, `build-rust`, `build-rust-docs`, `build-python`, `build-android`, `build-docker`, `package`, `publish-rust`, `publish-python`, `publish-docker`, `bench` |
-| [`bench.yml`](.github/workflows/bench.yml) | `bench-rust`, `bench-python` |
-| [`fuzz.yml`](.github/workflows/fuzz.yml) | `fuzz-rust` (every target of a cargo-fuzz crate) |
-| [`plan.yml`](.github/workflows/plan.yml) | `plan`: whether a run for a release has anything to do |
+| Workflow | What it does | Jobs |
+|---|---|---|
+| [`build.yml`](.github/workflows/build.yml) | Builds everything a run needs, once: what is tested and what is released | `build-rust`, `build-rust-docs`, `build-rust-crates`, `build-python`, `build-android`, `build-docker` |
+| [`test.yml`](.github/workflows/test.yml) | Checks what the Build made | `test-rust`, `test-rust-features`, `test-rust-miri`, `test-rust-deny`, `test-ffi`, `test-python`, `test-go`, `test-swift`, `test-js`, `test-android`, `test-osv`, `test-codeql` |
+| [`release.yml`](.github/workflows/release.yml) | Publishes what the Build made | `version`, `sign-android`, `publish-rust`, `publish-python`, `publish-docker`, `package` |
+| [`bench.yml`](.github/workflows/bench.yml) | Benchmarks what the Build made | `bench-rust`, `bench-python` |
+| [`fuzz.yml`](.github/workflows/fuzz.yml) | Fuzzes every target of a cargo-fuzz crate | `fuzz-rust` |
 
-Every job is off until the input of the same name is `true`.
+Every job is off until the input of the same name is `true`. Only `build.yml` builds, and a
+caller always calls it itself:
 
 ```yaml
-# .github/workflows/test.yml of a Python package
-name: Test
-on:
-  push:
-    branches: [main]
-  pull_request:
-  workflow_call:
-permissions:
-  contents: read
+# .github/workflows/release.yml of a Python package
 jobs:
-  test:
-    uses: nercone-dev/workflows/.github/workflows/test.yml@main
+  build:
+    uses: nercone-dev/workflows/.github/workflows/build.yml@main
     with:
-      test-python: true
-      python-versions: "3.10 3.11 3.12 3.13 3.14"
+      version-files: pyproject.toml
+      build-python: true
+  test:
+    needs: build
+    if: needs.build.outputs.skip != 'true'
+    uses: ./.github/workflows/test.yml
+  release:
+    needs: [build, test]
+    permissions:
+      contents: write
+    uses: nercone-dev/workflows/.github/workflows/release.yml@main
+    with:
+      version: true
+      publish-python: true
+      package: true
+      release-files: python/*
+    secrets:
+      PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
 ```
 
 Callers always use `@main`, the latest version.

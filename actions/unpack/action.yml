@@ -1,46 +1,31 @@
 name: Unpack
 description: >-
   Downloads an artifact made by actions/pack in this run and unpacks it at the paths it was
-  packed from. The run's Build (build.yml) makes every artifact a job unpacks, so a job that
-  finds none fails: the Build failed or did not build that platform, or the run is a re-run
-  after the artifact expired (re-run the whole workflow then).
+  packed from. Fails when the run has no such artifact: the Build did not make it, or the run
+  is a re-run after it expired (re-run the whole workflow then).
 
 inputs:
   name:
-    description: >-
-      The artifact's name, or a glob that matches several (such as build-python-3.14-{x86_64,aarch64}-linux);
-      their archives are all unpacked.
+    description: The artifact's name.
     required: true
 
 runs:
   using: composite
   steps:
-    # The failure of a missing artifact is reported by the next step, with the name.
-    - id: download
-      uses: actions/download-artifact@v8
-      continue-on-error: true
+    - uses: actions/download-artifact@v8
       with:
-        pattern: ${{ inputs.name }}
-        merge-multiple: true
+        name: ${{ inputs.name }}
         path: ${{ runner.temp }}/unpack
     - name: Unpack
       shell: bash
       env:
         NAME: ${{ inputs.name }}
-        DOWNLOADED: ${{ steps.download.outcome }}
       run: |
         set -euo pipefail
-        directory="$RUNNER_TEMP/unpack"
-        shopt -s nullglob
-        archives=("$directory"/*.tar.zst "$directory"/*.tar.gz)
-        if [ "$DOWNLOADED" != success ] || [ ${#archives[@]} -eq 0 ]; then
-          echo "::error::no artifact $NAME in this run: the Build did not make it, or it has expired"
-          exit 1
+        archive="$RUNNER_TEMP/unpack/$NAME.tar"
+        if [ -f "$archive.zst" ]; then
+          zstd -dc "$archive.zst" | tar -P -xf -
+        else
+          tar -P --force-local -xzf "$archive.gz"
         fi
-        for archive in "${archives[@]}"; do
-          case "$archive" in
-            *.tar.zst) zstd -dc "$archive" | tar -P -xf - ;;
-            *) tar -P --force-local -xzf "$archive" ;;
-          esac
-        done
-        rm -rf "$directory"
+        rm -rf "$RUNNER_TEMP/unpack"

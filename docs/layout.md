@@ -10,9 +10,9 @@ docs/                documentation for users (developers who use a library inclu
 .docs/               documentation for developers: design, and why
 .github/
   workflows/
-    test.yml         calls nercone-dev/workflows' build.yml (where there is something to prepare), then its test.yml
-    release.yml      calls the repository's test.yml, then release.yml
-    bench.yml        calls bench.yml (only where there are benchmarks)
+    test.yml         the Build, then the tests
+    release.yml      the Build, the repository's test.yml, the release (and its bench.yml)
+    bench.yml        the Build, then the benchmarks (only where there are benchmarks)
     fuzz.yml         calls fuzz.yml (only where there is a fuzz crate)
   scripts/           scripts the workflows run that are particular to the project
   dependabot.yml     every manifest, and GitHub Actions; daily, minor and patch grouped

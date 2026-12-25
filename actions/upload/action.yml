@@ -2,7 +2,8 @@ name: Upload
 description: >-
   Uploads the contents of a directory as an artifact, inside a directory named after
   the artifact. A download with merge-multiple then puts every artifact in its own
-  directory, however many artifacts it downloads.
+  directory, however many artifacts it downloads. An artifact loses the permissions of its
+  files, so NAME.executables beside the directory lists those that can be executed, if any.
 
 inputs:
   name:
@@ -12,8 +13,11 @@ inputs:
     description: The directory whose contents are uploaded.
     required: true
   retention-days:
-    description: Days the artifact is kept; empty for the repository's default.
-    default: ""
+    description: Days the artifact is kept.
+    default: "7"
+  compression-level:
+    description: From 0 (none, for files that are compressed already) to 9.
+    default: "6"
 
 runs:
   using: composite
@@ -31,9 +35,14 @@ runs:
         mkdir -p "$root/$NAME"
         # -L uploads what a link points to, as upload-artifact does with a link.
         cp -RL "$SOURCE/." "$root/$NAME/"
+        executables="$(cd "$root/$NAME" && find . -type f -perm -u+x)"
+        [ -z "$executables" ] || printf '%s\n' "$executables" > "$root/$NAME.executables"
     - uses: actions/upload-artifact@v7
       with:
         name: ${{ inputs.name }}
         path: ${{ runner.temp }}/upload-${{ inputs.name }}
         retention-days: ${{ inputs.retention-days }}
+        compression-level: ${{ inputs.compression-level }}
         if-no-files-found: error
+        # A re-run of the job replaces what its first attempt uploaded.
+        overwrite: true
