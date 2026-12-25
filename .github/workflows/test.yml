@@ -533,6 +533,7 @@ jobs:
 
   test-rust-deny:
     name: Test Rust Deny
+    needs: plan
     if: inputs.test-rust-deny
     runs-on: ubuntu-latest
     steps:
