@@ -810,7 +810,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - *checkout
-      - uses: google/osv-scanner-action/osv-scanner-action@v2.8.0
+      - uses: google/osv-scanner-action/osv-scanner-action@v2.8.1
         with:
           scan-args: ${{ inputs.osv-args }}
 
